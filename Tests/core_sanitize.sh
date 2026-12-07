@@ -20,8 +20,8 @@ done
 L=build/chiaki-dist/lib
 LIBS="$L/libchiaki.a $L/libcurl.a $L/libprotobuf-nanopb.a $L/libjerasure.a $L/libgf_complete.a $L/libopus.a $L/libjson-c.a $L/libminiupnpc.a $L/libevent.a $L/libevent_pthreads.a $L/libssl.a $L/libcrypto.a -framework CoreServices -framework SystemConfiguration -framework Security -lz"
 xcrun clang -g -O1 $SAN -ISources/FrameliftCore/include -c Tests/core_session_test.c -o "$OUT/core_session_test.o"
-$CXX "$OUT/core_session_test.o" $OBJS $LIBS -o "$OUT/core_session_test" 2>&1 | grep -v "ld: warning" || true
-$CXX Tests/core_stress.cpp $(echo $OBJS | tr ' ' '\n' | grep -v Bridge.o | tr '\n' ' ') $LIBS -o "$OUT/core_stress" 2>&1 | grep -v "ld: warning" || true
+$CXX "$OUT/core_session_test.o" $OBJS $LIBS -o "$OUT/core_session_test"
+$CXX Tests/core_stress.cpp $OBJS $LIBS -o "$OUT/core_stress"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:halt_on_error=1}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}
 export TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1:second_deadlock_stack=1}

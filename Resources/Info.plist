@@ -19,9 +19,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.4</string>
+	<string>1.0.5</string>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>
@@ -34,6 +34,8 @@
 	<string>While you sign in to PlayStation, Framelift reads the address of your browser's current tab to finish signing in automatically. Nothing else is read.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Framelift uses Bluetooth to find and pair your DualSense controller.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Framelift sends your microphone to PS5 voice chat when you turn it on during Remote Play.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

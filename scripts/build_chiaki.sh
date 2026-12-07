@@ -67,8 +67,10 @@ cmake -S "$CHIAKI" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT
   -DOPENSSL_ROOT_DIR=$SSL -DCMAKE_PREFIX_PATH="$SSL;/opt/homebrew" -DPython_EXECUTABLE="$ROOT/.venv/bin/python3" >/dev/null
 make -C "$BUILD" -j"$(sysctl -n hw.ncpu)" chiaki-lib >/dev/null
 # Stage headers + static libs where Package.swift expects them.
-OUT="${CHIAKI_DIST_DIR:-$ROOT/build/chiaki-dist}"; rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/include"
+OUT="${CHIAKI_DIST_DIR:-$ROOT/build/chiaki-dist}"; rm -rf "$OUT"; mkdir -p "$OUT/lib" "$OUT/include" "$OUT/src"
 cp -R "$CHIAKI/lib/include/chiaki" "$OUT/include/"
+# Keep the tested source with cached archives so sanitizer checks also run on CI cache hits.
+cp "$CHIAKI/lib/src/reorderqueue.c" "$OUT/src/"
 cp "$BUILD/lib/include/chiaki/"*.h "$OUT/include/chiaki/" 2>/dev/null || true
 find "$BUILD" -name "*.a" -exec cp {} "$OUT/lib/" \;
 for l in opus json-c event miniupnpc; do cp /opt/homebrew/opt/${l/event/libevent}/lib/lib$l*.a "$OUT/lib/" 2>/dev/null || true; done

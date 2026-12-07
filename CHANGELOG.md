@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.0.5 - 2026-12-07
+
+### Added
+
+- Optional controller button remapping, including trigger mappings and a Cross/Circle swap.
+- Optional microphone uplink for PS5 voice chat.
+- Experimental crosshair protection before frame generation, off by default.
+- Presentation interval and submitted-frame diagnostics, with clearer frame-generation status.
+
+### Fixed
+
+- Prevent accumulated presentation delay on displays such as 144 Hz.
+- Temporarily match fixed external displays to a multiple of 60 Hz at the same resolution, then restore their previous mode. Built-in, mirrored and variable-refresh displays stay unchanged, and later user mode changes take precedence.
+- Keep larger keyframe bursts in the packet reorder queue and stop dropping valid packets when their sequence numbers wrap.
+- Preserve microphone capture bursts and safely stop voice-chat transport during teardown.
+- Release PSN notification locks on failure and cancellation; interrupt HTTP/STUN waits and clean up transferred sockets.
+- Preserve stream colour tags on generated frames.
+
+Thanks to @sullivanmatt for the larger video queue and display refresh matching in [#9](https://github.com/talha90a1/framelift/pull/9).
+
 ## 1.0.4 - 2026-12-01
 
 ### Changed
@@ -87,7 +107,7 @@ First public version.
 
 ### Added
 
-- Native macOS PS5 Remote Play client for Apple Silicon, built on chiaki-ng's C library and a C++20 Remote Play core ported from Veyra.
+- Native macOS PS5 Remote Play client for Apple Silicon.
 - Console discovery on the local network, wake from rest mode, and pairing with a PIN and Sign in with PlayStation. Remote Play keys are stored in an owner-only file on the Mac.
 - Hardware H.264 and HEVC decoding with VideoToolbox. The stream keeps decoding through packet loss instead of freezing until the next keyframe.
 - 1080p at 30 fps, interpolated to 60 fps with Apple’s VideoToolbox.
