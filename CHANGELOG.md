@@ -1,18 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.0.5 - 2026-12-07
 
 ### Added
 
 - Optional controller button remapping, including trigger mappings and a Cross/Circle swap.
+- Optional microphone uplink for PS5 voice chat.
 - Experimental crosshair protection before frame generation, off by default.
 - Presentation interval and submitted-frame diagnostics, with clearer frame-generation status.
 
 ### Fixed
 
 - Prevent accumulated presentation delay on displays such as 144 Hz.
+- Temporarily match fixed external displays to a multiple of 60 Hz at the same resolution, then restore their previous mode. Built-in, mirrored and variable-refresh displays stay unchanged, and later user mode changes take precedence.
+- Keep larger keyframe bursts in the packet reorder queue and stop dropping valid packets when their sequence numbers wrap.
+- Preserve microphone capture bursts and safely stop voice-chat transport during teardown.
 - Release PSN notification locks on failure and cancellation; interrupt HTTP/STUN waits and clean up transferred sockets.
 - Preserve stream colour tags on generated frames.
+
+Thanks to @sullivanmatt for the larger video queue and display refresh matching in [#9](https://github.com/talha90a1/framelift/pull/9).
 
 ## 1.0.4 - 2026-12-01
 

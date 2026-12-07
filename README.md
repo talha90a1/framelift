@@ -22,7 +22,7 @@
 ## What you get
 
 - **Smoother motion.** Apple’s on-device frame interpolation can turn a 30 fps stream into 60 fps and keep subtitles and HUD elements sharp.
-- **Play on your screen of choice.** Stream at 1080p or 720p, play fullscreen on a monitor or TV.
+- **Play on your screen of choice.** Stream at 1080p or 720p, play fullscreen on a monitor or TV. Fixed external displays temporarily use a matching 60 Hz multiple when available; built-in, mirrored and variable-refresh displays keep their mode.
 - **DualSense support.** Touchpad, motion controls, rumble, haptics and adaptive triggers.
 
 ## Install
