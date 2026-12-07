@@ -48,10 +48,13 @@ jobs:
         run: scripts/build_chiaki.sh
 
       - name: Test
-        run: swift test
+        run: swift test --no-parallel
 
       - name: Test video recovery with sanitizers
         run: Tests/video_delivery_test.sh asan
+
+      - name: Test packet sequence wrap with sanitizers
+        run: Tests/reorder_queue_test.sh asan
 
       - name: Import signing certificate
         env:
