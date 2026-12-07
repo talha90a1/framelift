@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import CoreVideo
+import Darwin
 import Foundation
 import Testing
 @testable import Framelift
@@ -33,6 +34,10 @@ struct AppleLLFITeardownTests {
             // A virtual GPU can accept a session and fail processing. Teardown must still finish.
             #expect(owner.processingError != nil)
             print("VideoToolbox produced no frame: \(owner.processingError ?? "unknown error"); colour check unavailable")
+            var virtualMachine: Int32 = 0
+            var size = MemoryLayout.size(ofValue: virtualMachine)
+            let status = sysctlbyname("kern.hv_vmm_present", &virtualMachine, &size, nil, 0)
+            #expect(status == 0 && virtualMachine == 1, "A physical Mac must produce an interpolated frame")
             #expect(ProcessInfo.processInfo.environment["FRAMELIFT_REQUIRE_LLFI_OUTPUT"] != "1")
         }
     }
