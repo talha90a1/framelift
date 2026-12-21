@@ -7,6 +7,9 @@ struct SettingsView: View {
     @EnvironmentObject private var updates: Updater
     @AppStorage(DualSenseFeedbackMode.defaultsKey) private var feedback: DualSenseFeedbackMode = .automatic
     @AppStorage(TouchpadMode.defaultsKey) private var touchpad: TouchpadMode = .clickOnly
+    @AppStorage(GyroAim.modeKey) private var gyroMode: GyroAim.Mode = .off
+    @AppStorage(GyroAim.sensitivityKey) private var gyroSensitivity = 1.5
+    @AppStorage(GyroAim.invertKey) private var gyroInvertY = false
     @AppStorage(DebugLogs.defaultsKey) private var debugLogs = DebugLogs.enabledByDefault
     @AppStorage(VideoRecording.defaultsKey) private var recordVideo = false
     @AppStorage(DisplayBuffering.defaultsKey) private var buffering: DisplayBuffering = .triple
@@ -178,6 +181,17 @@ struct SettingsView: View {
                     ForEach(TouchpadMode.allCases) { Text($0.title).tag($0) }
                 }
                 ControllerMappingView()
+                Picker("Gyro to right stick", selection: $gyroMode) {
+                    ForEach(GyroAim.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if gyroMode != .off {
+                    LabeledContent("Aim sensitivity") {
+                        Slider(value: $gyroSensitivity, in: 0.25...4, step: 0.25)
+                        Text(gyroSensitivity, format: .number.precision(.fractionLength(2))).monospacedDigit()
+                    }
+                    Toggle("Invert vertical gyro aim", isOn: $gyroInvertY)
+                    Text("For games without gyro aiming. Turn off in-game gyro aiming to avoid double input.").settingsHelp()
+                }
             }
             Section("Diagnostics") {
                 Toggle("Performance overlay (⇧⌘O)", isOn: $model.settings.showOverlay)

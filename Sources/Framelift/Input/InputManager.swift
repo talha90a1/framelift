@@ -50,7 +50,8 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     /// L2/R2 jitter filter (TriggerFilter.swift), so a trigger release is not pushed out of chiaki's
     /// 8-event feedback history. Reset whenever the controller changes or input stops.
     private var triggerFilter = TriggerFilter()
-    private var buttonMapping = ControllerMapping.stored()
+    private var gyroAim = GyroAim()
+    private var buttonMapping = ControllerMapping()
 
     private var hapticIntensity: ControllerEffectIntensity = .strong
     private var triggerIntensity: ControllerEffectIntensity = .strong
@@ -71,6 +72,7 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         GCController.shouldMonitorBackgroundEvents = true
         queue.async { [self] in
             guard !running else { return }
+            gyroAim = GyroAim.stored()
             buttonMapping = ControllerMapping.stored()
             running = true
             let center = NotificationCenter.default
@@ -411,7 +413,8 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     }
 
     private func send(_ raw: ControllerSnapshot, force: Bool) {
-        let s = buttonMapping.apply(raw)
+        var s = buttonMapping.apply(raw)
+        gyroAim.apply(to: &s)
         if !force, let last = lastSent, last == s { return }
         lastSent = s
         if let target = sink {
@@ -558,10 +561,11 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         summaryLock.lock(); _feedbackSummary = text; summaryLock.unlock()
     }
 
-    /// Handler queue only. Applies a changed Exact/Compatible setting to the connected DualSense.
     private func feedbackSettingMaybeChanged() {
         let mapping = ControllerMapping.stored()
-        if mapping != buttonMapping {
+        let aim = GyroAim.stored()
+        if mapping != buttonMapping || aim != gyroAim {
+            gyroAim = aim
             send(ControllerSnapshot(), force: true)
             buttonMapping = mapping
             triggerFilter.reset()
