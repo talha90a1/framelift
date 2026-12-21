@@ -20,9 +20,7 @@ fi
 [[ "$(lipo -archs "$APP/Contents/MacOS/Framelift")" == "arm64" ]] || { echo "error: expected an arm64-only binary" >&2; exit 1; }
 [[ "$(codesign -dvv "$APP" 2>&1)" == *"Authority=Framelift Release"* ]] || { echo "error: expected the Framelift Release signature" >&2; exit 1; }
 
-rm -f "dist/$NAME.zip" "dist/$NAME.zip.sha256"
+rm -f "dist/$NAME.zip"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/$NAME.zip"
-(cd dist && shasum -a 256 "$NAME.zip" > "$NAME.zip.sha256")
 
 echo "release: dist/$NAME.zip"
-cat "dist/$NAME.zip.sha256"

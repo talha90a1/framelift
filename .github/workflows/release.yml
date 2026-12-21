@@ -32,7 +32,7 @@ jobs:
             git merge-base --is-ancestor HEAD origin/main
           fi
           printf 'FRAMELIFT_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
-          scripts/release_notes.sh "$version" > "$RUNNER_TEMP/release-notes.md"
+          scripts/release_notes.sh --changes "$version" > "$RUNNER_TEMP/changes.md"
 
       - name: Select the newest Xcode
         run: |
@@ -78,7 +78,7 @@ jobs:
       - name: Package corresponding source
         run: |
           scripts/release_source.py "$FRAMELIFT_VERSION"
-          cp "$RUNNER_TEMP/release-notes.md" dist/
+          scripts/release_notes.sh "$FRAMELIFT_VERSION" > dist/release-notes.md
 
       - name: Write appcast
         env:
@@ -89,7 +89,7 @@ jobs:
           url="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/$archive"
           mkdir -p "$RUNNER_TEMP/updates"
           cp "dist/$archive" "$RUNNER_TEMP/updates/"
-          scripts/release_notes.sh --changes "$version" > "$RUNNER_TEMP/updates/Framelift-$version-macOS-arm64.md"
+          cp "$RUNNER_TEMP/changes.md" "$RUNNER_TEMP/updates/Framelift-$version-macOS-arm64.md"
           echo "$SPARKLE_PRIVATE_KEY" | .build/artifacts/sparkle/Sparkle/bin/generate_appcast \
             --ed-key-file - --embed-release-notes \
             --download-url-prefix "${url%/*}/" \
@@ -101,7 +101,6 @@ jobs:
           name: Framelift-release
           path: |
             dist/Framelift-*-macOS-arm64.zip
-            dist/Framelift-*-macOS-arm64.zip.sha256
             dist/Framelift-*-source.tar.gz
             dist/release-notes.md
             dist/appcast.xml
@@ -134,6 +133,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/Framelift-*-macOS-arm64.zip dist/Framelift-*-macOS-arm64.zip.sha256 \
+            dist/Framelift-*-macOS-arm64.zip \
             dist/Framelift-*-source.tar.gz dist/appcast.xml --verify-tag --title "Framelift ${GITHUB_REF_NAME#v}" \
             --notes-file dist/release-notes.md
