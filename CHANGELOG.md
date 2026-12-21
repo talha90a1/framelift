@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.6 - 2026-12-21
+
+### Added
+
+- Optional gyro aiming through the right stick, with adjustable sensitivity, vertical inversion and trigger activation.
+- Experimental bitrate limits of 120 Mbps for 30 fps sources and 250 Mbps for 60 fps sources. Existing defaults stay the same.
+- A recording timer that stays visible when the performance overlay is off. The overlay also shows the PS5’s target bitrate when available.
+
+### Fixed
+
+- Keep Remote Play connected when the PS5 temporarily restricts video and allow time for pictures to return.
+- Preserve larger socket receive buffers and adapt the wait for delayed video packets during Internet Play.
+- Apply changes to crosshair protection during a stream.
+- Reapply overlapping chiaki patches correctly on repeat builds.
+
 ## 1.0.5 - 2026-12-07
 
 ### Added
