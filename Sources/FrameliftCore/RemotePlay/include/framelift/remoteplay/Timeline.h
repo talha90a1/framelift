@@ -10,4 +10,4 @@ public:
 private:
     bool initialized_=false;std::uint16_t previous_=0;std::uint64_t extended_=0;
 };
-} // namespace framelift::remoteplay
+}

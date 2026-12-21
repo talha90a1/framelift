@@ -24,7 +24,6 @@ struct PSNSignInTests {
     }
 
     @Test func accountIDEncodingMatchesPSNAccountDecoder() {
-        // Same encoding as chiaki's script: 8-byte little-endian user id, Base64.
         var le = UInt64(1_234_567_890_123_456_789).littleEndian
         let b64 = Data(bytes: &le, count: 8).base64EncodedString()
         #expect(PSNAccount.decode(base64OrDecimal: b64) == PSNAccount.decode(base64OrDecimal: "1234567890123456789"))

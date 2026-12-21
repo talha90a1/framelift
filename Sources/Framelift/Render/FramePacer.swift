@@ -1,34 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Slot-based presentation pacing on the display-link grid (pure logic: no threads, no Metal).
-// A real frame is never moved later than its slot; decisions are made one vsync at a time.
 import Foundation
 
 enum MidState {
-    case none  // not requested (first frame, discontinuity, display too slow)
+    case none
     case pending
-    case ready  // all of the pair's generated frames
-    case failed  // scene cut, or no content at all by the deadline
+    case ready
+    case failed
 }
 
 enum PacerDecision: Equatable {
-    /// Present this entry's real frame (`early`: shown in a generated slot because there is none).
     case real(id: UInt64, early: Bool)
-    /// Present this entry's generated frame `index` (0 ..< generated, phase (index + 1) / (n + 1)).
     case generated(id: UInt64, index: Int)
-    /// Generated frames still running: present `index` if they complete before `deadline`,
-    /// else `expireWait`.
     case waitForMid(id: UInt64, index: Int, deadline: Double)
-    /// Nothing new for this vsync.
     case hold
 }
 
 struct PacerCounters {
     var droppedReal: UInt64 = 0  // real frames never shown (replaced by a newer one)
-    var skippedMid: UInt64 = 0  // pairs whose generated slot showed a real frame instead
-    var repeatedSlots: UInt64 = 0  // vsyncs that should have had new content but did not
-    var phaseEarlier: UInt64 = 0  // cadence moved one refresh earlier (budget slack)
-    var phaseLater: UInt64 = 0  // cadence moved later (missed deadlines)
-    var queueDrains: UInt64 = 0  // generated frames left out to drain a present backlog
+    var skippedMid: UInt64 = 0
+    var repeatedSlots: UInt64 = 0
+    var phaseEarlier: UInt64 = 0
+    var phaseLater: UInt64 = 0
+    var queueDrains: UInt64 = 0
 }
 
 final class FramePacer {
@@ -36,7 +29,6 @@ final class FramePacer {
         let id: UInt64
         let decodedTime: Double
         let anchor: Double
-        /// Generated frames wanted before this real frame (0: none).
         let generated: Int
         var mid: MidState
         var firstSlot: Double?
@@ -56,15 +48,11 @@ final class FramePacer {
         }
     }
 
-    /// Display fast enough for generated frames (engine: 2 x displayHz >= 3 x sourceFPS).
     var generatesFrames = true
-    /// Nominal source interval until measured (s).
     var nominalInterval: Double = 1.0 / 30
-    /// Time the render thread needs before a vsync to get a frame on it (s).
     var commitLead: Double = 0.002
 
     private(set) var entries: [Entry] = []
-    /// Period of the grid slots are placed on: the display link's tick period (s).
     private(set) var refresh: Double = 1.0 / 60
     private(set) var interval: Double = 1.0 / 30
     private static let startupBudget = 0.0165
@@ -77,26 +65,20 @@ final class FramePacer {
     private var readySamples = PercentileWindow(capacity: 90)
     private var lastMidSlot: (slot: Double, anchor: Double)?
     private var cadenceRemainder: Double = 0
-    /// Hold of the latest scheduled pair's images, in refreshes (1 until a pair is scheduled).
     private(set) var holdSteps = 1
 
     private var tickDeltas = PercentileWindow(capacity: 31)
     private var lastTickTarget: Double?
 
-    /// Pairs in a row with p99 slack for one refresh before the cadence steps earlier.
     var earlierAfterPairs = 60
-    /// No earlier step for this long (s, anchor time) after a later step.
     var earlierBlockAfterLater = 10.0
     private var earlyStreak = 0
     private var lastLaterAnchor: Double?
-    private var outcomes: [Bool] = []  // last 8 first-slot deadlines: true = missed
+    private var outcomes: [Bool] = []
     private var recentMisses: Int { outcomes.lazy.filter { $0 }.count }
 
-    /// Presents (after a reset or display change) before the usual lag is trusted; no drain before.
     static let lagLearnPresents = 60
-    /// Presents after a drain whose median becomes the usual lag.
     static let drainSettlePresents = 20
-    /// Minimum time between drains (s), unless the lag has grown past the last drain's.
     static let drainMinGap = 10.0
     private var lagWindow = PercentileWindow(capacity: 240)
     private var lagBaseline: Double?
@@ -107,16 +89,10 @@ final class FramePacer {
     private var postDrainLags: [Double]?
     private var lastDrain: (at: Double, lag: Double)?
     private(set) var presentLagging = false
-    /// Deadline misses while this is true are the present backlog's doing, not the interpolator's.
-    /// Glass - target and its usual value (s) when the last drain was decided.
     private(set) var drainLag: (lag: Double, usual: Double) = (0, 0)
-    /// A lag this much above the usual one is a present backlog: 0.9 of an image hold.
     private var backlogStep: Double { refresh * 0.9 * Double(holdSteps) }
 
-    /// Refreshes each image is held when a pair carries `n` generated frames.
     func imageSteps(generated n: Int) -> Int { max(1, Int((interval / Double(n + 1) / refresh).rounded())) }
-
-    // MARK: Inputs
 
     func reset(keepingBudget: Bool = false) {
         entries.removeAll()
@@ -138,7 +114,6 @@ final class FramePacer {
         resetPresentLag()
     }
 
-    /// Adds a real frame; returns its anchor. `generated`: generated frames for the pair (0, 1 or 3).
     @discardableResult
     func frameArrived(id: UInt64, decodedTime t: Double, generated: Int) -> Double {
         if let last = lastDecoded {
@@ -176,10 +151,10 @@ final class FramePacer {
         } else {
             let side = err > 0 ? 1 : -1
             if outlierSide == side {
-                anchor = t  // second outlier on the same side: follow it
+                anchor = t
                 outlierSide = 0
             } else {
-                anchor = predicted  // single outlier: keep the cadence
+                anchor = predicted
                 outlierSide = side
             }
         }
@@ -195,7 +170,7 @@ final class FramePacer {
         readySamples.add(offset)
         guard readySamples.count >= 5 else { return }
         let target = readySamples.percentile(0.95) + 0.0005
-        if abs(target - budget) > 0.001 {  // hysteresis
+        if abs(target - budget) > 0.001 {
             budget = min(target, interval)
         }
     }
@@ -207,9 +182,6 @@ final class FramePacer {
 
     func noteFallback() { counters.skippedMid += 1 }
 
-    /// The frame committed for vsync `target` reached the glass at `presented` (host s, 0 when
-    /// dropped). Lagging ~0.9 image hold above the usual lag for 10 presents in a row means the
-    /// drawable queue stayed one deep: the next generated slot is left out once so it drains.
     func notePresented(target: Double, presented: Double) {
         guard presented > 0 else { return }
         let lag = presented - target
@@ -245,8 +217,6 @@ final class FramePacer {
         }
     }
 
-    /// Learning the usual lag: no drains. Ends after lagLearnPresents with the median, or with
-    /// the lowest level held for 10 presents in a row when the lag stepped up an image from it.
     private func learnPresentLag(_ lag: Double) {
         presentLagging = false
         lagWindow.add(lag)
@@ -259,7 +229,6 @@ final class FramePacer {
         guard lagWindow.count >= Self.lagLearnPresents else { return }
         let median = lagWindow.percentile(0.5)
         if let quiet = learnQuietLevel, median >= quiet + backlogStep {
-            // Backed up since partway through learning: judge against the level before it.
             lagWindow = PercentileWindow(capacity: lagWindow.capacity)
             lagWindow.add(quiet)
             lagBaseline = quiet
@@ -268,7 +237,6 @@ final class FramePacer {
         }
     }
 
-    /// Forget the usual present lag and the tick period (display or display-link change).
     func resetPresentLag() {
         lagWindow = PercentileWindow(capacity: lagWindow.capacity)
         lagBaseline = nil
@@ -283,10 +251,6 @@ final class FramePacer {
         lastTickTarget = nil
     }
 
-    // MARK: Display link
-
-    /// The grid period: the reported refresh, or a whole multiple of it when the display link
-    /// ticks only every n refreshes (median of the last 31 tick spacings).
     private func updateRefresh(target: Double, reported r: Double, recheck: Bool) {
         guard r > 0.002 && r < 0.05 else { return }
         if !recheck {
@@ -305,13 +269,9 @@ final class FramePacer {
         refresh = period
     }
 
-    /// Decide what to show at vsync `target`. `recheck`: the same vsync again (late latch); does
-    /// not count repeats. `deadline`: latest commit time (CAMetalDisplayLink callbacks run several
-    /// refreshes ahead of their target, so the engine passes the next callback time).
     func tick(target: Double, refresh r: Double, deadline: Double? = nil, recheck: Bool = false) -> PacerDecision {
         updateRefresh(target: target, reported: r, recheck: recheck)
         let commitBy = deadline ?? (target - commitLead)
-        // Slot times are compared on the commit-deadline axis; `shift` maps them to targets.
         let shift = target - commitBy
         let eps = refresh * 0.25
 
@@ -328,12 +288,10 @@ final class FramePacer {
                     holdSteps = steps
                 }
             } else if commitBy + eps >= e.decodedTime {
-                // No generated frame: the next vsync from its actual decode time (no smoothing delay).
                 e.realSlot = target
             }
         }
 
-        // 1. A real frame whose slot has come: show the newest one, drop older ones.
         if let idx = entries.lastIndex(where: { ($0.realSlot ?? .infinity) <= target + eps }) {
             let e = entries[idx]
             for old in entries[..<idx] { noteDropped(old) }
@@ -343,7 +301,6 @@ final class FramePacer {
             return .real(id: e.id, early: false)
         }
 
-        // 2. The oldest entry's next generated slot (the newest one due, after a late tick).
         if let e = entries.first, let first = e.firstSlot, e.nextIndex < e.generated,
             first + Double(e.nextIndex) * e.step <= target + eps
         {
@@ -366,13 +323,12 @@ final class FramePacer {
             }
         }
 
-        // 3. Nothing new: count it when the cadence expected new content here.
         if !recheck, let last = lastNewContentSlot {
             let gap = target - last
             let expected = generatesFrames ? Double(holdSteps) * refresh : max(refresh, (interval / refresh).rounded() * refresh)
             if gap > expected + refresh * 0.5, gap < interval * 2.5 {
                 counters.repeatedSlots += 1
-                lastNewContentSlot = last + refresh  // count every missing slot once
+                lastNewContentSlot = last + refresh
             }
         }
         return .hold
@@ -384,7 +340,6 @@ final class FramePacer {
         return showEarly(e, target: target)
     }
 
-    /// Commit deadline passed without the interpolator's frames (a blend may stand in).
     func expireWait(id: UInt64, target: Double) -> PacerDecision {
         guard let e = entries.first, e.id == id else { return .hold }
         if e.shownCount == 0 { noteDeadline(missed: true) }
@@ -392,17 +347,10 @@ final class FramePacer {
         return showEarly(e, target: target)
     }
 
-    // MARK: Cadence
-
-    /// First slot (target axis) for a pair: the previous pair's cadence, stepped one refresh
-    /// earlier after sustained p99 slack, or later only when deadlines are missed.
     private func planSmoothSlot(_ e: Entry, natural: Double, target: Double, eps: Double) -> Double {
         let r = refresh
-        // First vsync on this tick's grid whose commit deadline meets the budget (0.5 ms grace).
         func firstFeasible(grace: Double = 0.0005) -> Double { target + max(0, ((natural - grace - target) / r).rounded(.up)) * r }
         guard let last = lastMidSlot, e.anchor > last.anchor, e.anchor - last.anchor < interval * 2.5 else {
-            // (Re)lock: the first vsync up to a quarter refresh short of the budget; the earlier
-            // step corrects it once the stream has caught up.
             let slot = firstFeasible(grace: eps)
             lastMidSlot = (slot, e.anchor)
             cadenceRemainder = 0
@@ -410,8 +358,6 @@ final class FramePacer {
             outcomes.removeAll()
             return slot
         }
-        // Carry fractional refreshes: 30 fps on 144 Hz needs 4/5-slot pairs,
-        // rather than rounding every 4.8-slot interval up and accumulating delay.
         let ratio = interval / r
         let fractionalCadence = abs(ratio - ratio.rounded()) > 0.08
         if !fractionalCadence { cadenceRemainder = 0 }
@@ -419,18 +365,14 @@ final class FramePacer {
         let steps = max(1, distance.rounded())
         cadenceRemainder = fractionalCadence ? distance - steps : 0
         let expected = last.slot + steps * r
-        let slack = expected - natural  // >= 0: the cadence slot meets the budget
-        // An earlier step needs slack against p99 + 1 ms, not just the p95 budget.
+        let slack = expected - natural
         let tail = max(0, readySamples.percentile(0.99) + 0.001 - budget)
         let blocked = lastLaterAnchor.map { e.anchor - $0 < earlierBlockAfterLater } ?? false
-        // Two whole refreshes of slack: step earlier after 15 pairs, blocked or not.
         let wide = slack >= 2 * r + 0.001
         var slot = expected
-        // Misses while the present queue is backed up are its doing (drained separately).
         if slack < -eps || (slack < 0 && recentMisses >= 2 && !presentLagging) {
             slot = max(expected + r, firstFeasible())
             counters.phaseLater += 1
-            // Only a step forced by missed deadlines blocks earlier steps, once the budget is measured.
             if slack >= -eps && readySamples.count >= readySamples.capacity { lastLaterAnchor = e.anchor }
             outcomes.removeAll()
             earlyStreak = 0

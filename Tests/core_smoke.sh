@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds and runs Tests/core_smoke.c against FrameliftCore (compiled from source) + build/chiaki-dist.
 set -eu
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}

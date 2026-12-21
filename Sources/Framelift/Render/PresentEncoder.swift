@@ -4,20 +4,15 @@ import Foundation
 import Metal
 import MetalFX
 
-/// The method one present actually used.
 enum UpscaleMethod: String, Sendable {
     case bilinear, lanczos, sharp, metalFX, appleML
 }
 
 final class PresentEncoder: @unchecked Sendable {
-    /// Drawable and MetalFX format. 10 bits keep the fractions that YCbCr->RGB, upscaling and
-    /// sharpening produce, which 8 bits round into visible steps in gradients; same 32 bits a pixel.
     static let outputFormat: MTLPixelFormat = .bgr10a2Unorm
 
-    /// Strength of the sharp pass's adaptive sharpening (0 = plain Catmull-Rom).
     var sharpness: Float = Float(StreamSettingsLimits.defaultSharpness)
     var upscaler: Upscaler = .sharp
-    /// Matrix + range of the YUV->RGB step (the presenter sets it per stream format and colour mode).
     var colour = ColourMapping.standard {
         didSet { if colour != oldValue { constants = Self.makeConstants(colour) } }
     }
@@ -26,7 +21,6 @@ final class PresentEncoder: @unchecked Sendable {
     private struct Pipelines {
         var bilinear, lanczos, sharp, copy, hud: MTLRenderPipelineState
     }
-    /// Render pipelines cached by target pixel format.
     private var pipelines: [MTLPixelFormat: Pipelines] = [:]
 
     private struct ScalerKey: Equatable {
@@ -39,7 +33,6 @@ final class PresentEncoder: @unchecked Sendable {
         let input, output: MTLTexture
     }
     private var scaler: SpatialScaler?
-    /// A size and format MetalFX refused; the sharp pass is used for it.
     private var refusedScaler: ScalerKey?
 
     private let ctx: RenderContext
@@ -77,12 +70,10 @@ final class PresentEncoder: @unchecked Sendable {
         return p
     }
 
-    /// 8-bit and 10-bit variants (offsets differ slightly per bit depth), computed once per mapping.
     private static func makeConstants(_ m: ColourMapping) -> (eight: PresentColourConstants, ten: PresentColourConstants) {
         (m.constants(tenBit: false), m.constants(tenBit: true))
     }
 
-    /// Aspect-fit rectangle of a `fw`x`fh` frame in a `dw`x`dh` target (whole pixels).
     static func fitRect(frame fw: Int, _ fh: Int, target dw: Int, _ dh: Int) -> (x: Int, y: Int, w: Int, h: Int) {
         let scale = min(Double(dw) / Double(fw), Double(dh) / Double(fh))
         let w = Int((Double(fw) * scale).rounded()), h = Int((Double(fh) * scale).rounded())
@@ -99,7 +90,6 @@ final class PresentEncoder: @unchecked Sendable {
         d.outputHeight = key.outHeight
         d.colorTextureFormat = key.format
         d.outputTextureFormat = key.format
-        // SDR and PQ/HLG values are both perceptually coded in 0...1.
         d.colorProcessingMode = .perceptual
         func texture(_ w: Int, _ h: Int, _ usage: MTLTextureUsage) -> MTLTexture? {
             let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: key.format, width: w, height: h, mipmapped: false)
@@ -123,7 +113,6 @@ final class PresentEncoder: @unchecked Sendable {
         return scaler
     }
 
-    /// Retain the returned CVMetalTextures until the command buffer completes.
     func encode(
         _ frame: CVPixelBuffer, into target: MTLTexture, commandBuffer cb: MTLCommandBuffer,
         hud: MTLTexture?

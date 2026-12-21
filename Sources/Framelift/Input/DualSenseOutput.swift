@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Exact DualSense feedback over raw HID: the PS5's trigger bytes and haptics PCM, unchanged.
-// Bluetooth haptics stream as 0x32 reports; USB haptics go to audio channels 3/4 (DualSenseUSBHaptics.swift).
 // Pump constants follow P5M (DualSenseHaptics.kt, AGPL-3.0, commit d61c8e6).
-// Every method is called from InputManager's queue; callbacks arrive on the writer queue.
 import Foundation
 import IOKit
 
-/// Controller feedback preference. Full effects fall back to Standard when HID is unavailable.
 enum DualSenseFeedbackMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case automatic
     case exact
@@ -44,7 +40,6 @@ final class DualSenseOutput: @unchecked Sendable {
     let transport: DualSenseTransport
     let product: String
     private(set) var hapticsRoute: HapticsRoute
-    /// True while the console's PCM goes to the pad as-is (no envelope needed).
     var consumesPCM: Bool {
         if usbAudio == nil, let audio = usbRecovery?.poll() {
             usbAudio = audio
@@ -56,12 +51,9 @@ final class DualSenseOutput: @unchecked Sendable {
         return hapticsRoute != .reportRumble
     }
 
-    /// InputManager queue, after a delayed USB audio device becomes usable.
     var onRouteChanged: (() -> Void)?
 
-    /// Writer queue. A trigger write failed: use the GameController mapping for triggers.
     var onTriggerFailure: (() -> Void)?
-    /// Writer queue. Writes keep failing (pad gone or refusing): fall back entirely.
     var onDeviceFailure: (() -> Void)?
 
     private let writer: DualSenseHIDWriter
@@ -73,14 +65,11 @@ final class DualSenseOutput: @unchecked Sendable {
     private var lastRumble: (UInt8, UInt8) = (0, 0)
     private var lastIntensity: (ControllerEffectIntensity, ControllerEffectIntensity)?
 
-    // Writer queue only.
     private var consecutiveFailures = 0
     private var reportedTriggerFailure = false
     private var reportedDeviceFailure = false
-    /// First result per kind is logged (again after `endStream`, so every stream trace has one).
     private var loggedKinds = Set<DualSenseHIDWriter.Kind>()
 
-    /// Opens the single connected DualSense. Nil (with the reason logged) when raw HID is unusable.
     static func open(mode: DualSenseFeedbackMode = .automatic, onTransport: ((DualSenseTransport) -> Void)? = nil, log: @escaping @Sendable (String) -> Void) -> DualSenseOutput? {
         switch DualSenseHIDDevice.openSingle() {
         case .success(let device):
@@ -109,7 +98,6 @@ final class DualSenseOutput: @unchecked Sendable {
                 log(String(format: "dualsense feature 0x05 read: 0x%08x", r))
             }
         }
-        // Full actuator power and the low-pass filter before any haptics (both transports).
         writer.submit(.setup, DualSenseReports.stateReport(DualSenseReports.powerSetupBlock(), transport: transport))
 
         switch transport {
@@ -123,8 +111,6 @@ final class DualSenseOutput: @unchecked Sendable {
 
     var summary: String { "exact HID over \(transport.rawValue) (\(product)), haptics: \(hapticsRoute.rawValue)" }
 
-    // MARK: Feedback
-
     func setIntensity(haptic: ControllerEffectIntensity, trigger: ControllerEffectIntensity) {
         if let lastIntensity, lastIntensity == (haptic, trigger) { return }
         lastIntensity = (haptic, trigger)
@@ -132,7 +118,6 @@ final class DualSenseOutput: @unchecked Sendable {
             DualSenseReports.powerSetupBlock(haptic: haptic, trigger: trigger), transport: transport))
     }
 
-    /// Sent on change only: re-sending restarts the effect.
     func setTriggers(typeLeft: UInt8, left: [UInt8], typeRight: UInt8, right: [UInt8], force: Bool = false) {
         let block = DualSenseReports.triggerBlock(typeLeft: typeLeft, left: left, typeRight: typeRight, right: right)
         if !force, block == lastTriggerBlock { return }
@@ -145,7 +130,6 @@ final class DualSenseOutput: @unchecked Sendable {
         setTriggers(typeLeft: off.type, left: off.params, typeRight: off.type, right: off.params, force: true)
     }
 
-    /// 0...1 per side (motor emulation). Sent on change.
     func setRumble(left: Float, right: Float) {
         let v = (UInt8(min(max(left, 0), 1) * 255), UInt8(min(max(right, 0), 1) * 255))
         if v == lastRumble { return }
@@ -153,13 +137,11 @@ final class DualSenseOutput: @unchecked Sendable {
         writer.submit(.rumble, DualSenseReports.stateReport(DualSenseReports.rumbleBlock(left: v.0, right: v.1), transport: transport))
     }
 
-    /// Stereo S16 @ 3 kHz from the console.
     func haptics(_ samples: [Int16]) {
         pump?.enqueue(samples)
         usbAudio?.enqueue(samples)
     }
 
-    /// A stream ended: neutral triggers and motors, and the write stats since the last call.
     func endStream() -> String {
         clearTriggers()
         setRumble(left: 0, right: 0)
@@ -167,8 +149,6 @@ final class DualSenseOutput: @unchecked Sendable {
         return writer.takeStats().text
     }
 
-    /// Neutral triggers and motors (if `clearFeedback`), then close. `wait` bounds how long the
-    /// caller blocks for those last writes.
     func close(clearFeedback: Bool, wait: TimeInterval) {
         pump?.stop()
         pump = nil
@@ -182,8 +162,6 @@ final class DualSenseOutput: @unchecked Sendable {
         }
         writer.close(wait: wait)
     }
-
-    // MARK: Results (writer queue)
 
     private func handle(_ kind: DualSenseHIDWriter.Kind, _ result: IOReturn) {
         if !loggedKinds.contains(kind) || (result != kIOReturnSuccess && consecutiveFailures == 0) {
@@ -204,9 +182,7 @@ final class DualSenseOutput: @unchecked Sendable {
     }
 }
 
-/// Paces the Bluetooth 0x32 stream from a small ring of signed 8-bit stereo samples.
 final class BluetoothHapticsPump: @unchecked Sendable {
-    /// 32 frames, 0.05% slower than 3 kHz so the pad's queue never grows.
     static let periodNanos = 10_672_000
     static let ringCap = 320
     static let flushAfterEmptyTicks = 2
@@ -215,12 +191,12 @@ final class BluetoothHapticsPump: @unchecked Sendable {
     private let writer: DualSenseHIDWriter
     private let queue = DispatchQueue(label: "framelift.dualsense.haptics", qos: .userInteractive)
     private let lock = NSLock()
-    private var ring: [Int8] = []        // lock
-    private var timer: DispatchSourceTimer? // queue
-    private var flowing = false            // queue
-    private var emptyTicks = 0             // queue
-    private var idleTicks = 0              // queue
-    private var stopped = false            // lock
+    private var ring: [Int8] = []
+    private var timer: DispatchSourceTimer?
+    private var flowing = false
+    private var emptyTicks = 0
+    private var idleTicks = 0
+    private var stopped = false
 
     init(writer: DualSenseHIDWriter) { self.writer = writer }
 
@@ -272,7 +248,7 @@ final class BluetoothHapticsPump: @unchecked Sendable {
             emptyTicks = 0
         } else if !ring.isEmpty {
             emptyTicks += 1
-            if emptyTicks >= Self.flushAfterEmptyTicks { // end of a burst: send the tail padded
+            if emptyTicks >= Self.flushAfterEmptyTicks {
                 take = ring
                 ring.removeAll()
                 flowing = false

@@ -1,31 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Temporarily matches fixed external displays to 60 fps output without changing their resolution.
 import AppKit
 import CoreGraphics
 
-/// What the choice of a display mode depends on.
 struct DisplayModeTraits: Equatable {
-    /// Points.
     var width: Int
     var height: Int
     var pixelWidth: Int
     var pixelHeight: Int
-    /// 0 when the mode reports none (built-in panels).
     var refreshHz: Double
-    /// Usable for the desktop and not interlaced.
     var usable: Bool
 }
 
 enum DisplayRefreshMatch {
-    /// 60, 120, 180 ... Hz, including 59.94 and 119.88.
     static func isMultipleOf60(_ hz: Double) -> Bool {
         let n = (hz / 60).rounded()
         return n >= 1 && abs(n - hz / 60) < 0.02
     }
 
-    /// Index in `modes` of the mode to use instead of `current`, or nil to keep `current`.
-    /// Only modes at the same resolution count: the fastest multiple of 60 below the current rate
-    /// (144 -> 120 Hz), else the slowest one above it (a 50 Hz TV -> 60 Hz).
     static func pick(current: DisplayModeTraits, from modes: [DisplayModeTraits]) -> Int? {
         guard current.refreshHz.isFinite, current.refreshHz > 1, !isMultipleOf60(current.refreshHz) else { return nil }
         let candidates = modes.indices.filter { i in
@@ -54,7 +45,6 @@ protocol DisplayRefreshDriver {
     func apply(_ mode: DisplayRefreshMode, to display: CGDirectDisplayID) -> Bool
 }
 
-/// Owns at most one temporary mode change. A failed restoration stays available for retry.
 @MainActor
 final class DisplayRefreshMatcher {
     private let driver: any DisplayRefreshDriver
@@ -65,7 +55,6 @@ final class DisplayRefreshMatcher {
         self.driver = driver ?? CoreGraphicsRefreshDriver()
     }
 
-    /// Matches the display `screen` is on. A display switched earlier for another screen goes back first.
     func match(_ screen: NSScreen) {
         guard let id = DisplayCatalog.displayID(of: screen) else { return }
         match(display: id, name: screen.localizedName, isVariable: RefreshCapability.of(screen).isVariable)
@@ -88,12 +77,10 @@ final class DisplayRefreshMatcher {
         Diagnostics.shared.event("display: switched \(change) for the stream")
     }
 
-    /// Puts the switched display back on the mode it had before.
     @discardableResult
     func restore() -> Bool {
         guard !configuring else { return false }
         guard let switched else { return true }
-        // A user mode change or a new mirror set takes precedence over our saved mode.
         guard !driver.isMirrored(switched.display), driver.currentMode(switched.display) == switched.target else {
             self.switched = nil
             Diagnostics.shared.event("display: left \(switched.name) on its changed configuration")
@@ -109,7 +96,6 @@ final class DisplayRefreshMatcher {
     }
 
     private func apply(_ mode: DisplayRefreshMode, to display: CGDirectDisplayID) -> Bool {
-        // CoreGraphics can notify AppKit synchronously during a configuration change.
         configuring = true
         defer { configuring = false }
         return driver.apply(mode, to: display)
@@ -134,7 +120,6 @@ private struct CoreGraphicsRefreshDriver: DisplayRefreshDriver {
         return (CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode]) ?? []
     }
 
-    /// App-only: the system also reverts it when Framelift quits.
     func apply(_ mode: DisplayRefreshMode, to display: CGDirectDisplayID) -> Bool {
         guard let native = nativeModes(display).first(where: { Self.snapshot($0) == mode }) else { return false }
         var config: CGDisplayConfigRef?
@@ -143,7 +128,6 @@ private struct CoreGraphicsRefreshDriver: DisplayRefreshDriver {
             CGCancelDisplayConfiguration(config)
             return false
         }
-        // Completing, even unsuccessfully, ends the configuration: no cancel after it.
         return CGCompleteDisplayConfiguration(config, .forAppOnly) == .success
     }
 
@@ -152,6 +136,6 @@ private struct CoreGraphicsRefreshDriver: DisplayRefreshDriver {
             id: m.ioDisplayModeID,
             traits: DisplayModeTraits(
                 width: m.width, height: m.height, pixelWidth: m.pixelWidth, pixelHeight: m.pixelHeight,
-                refreshHz: m.refreshRate, usable: m.isUsableForDesktopGUI() && m.ioFlags & 0x40 == 0))  // kDisplayModeInterlacedFlag
+                refreshHz: m.refreshRate, usable: m.isUsableForDesktopGUI() && m.ioFlags & 0x40 == 0))
     }
 }

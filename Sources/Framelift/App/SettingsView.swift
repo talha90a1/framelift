@@ -7,6 +7,9 @@ struct SettingsView: View {
     @EnvironmentObject private var updates: Updater
     @AppStorage(DualSenseFeedbackMode.defaultsKey) private var feedback: DualSenseFeedbackMode = .automatic
     @AppStorage(TouchpadMode.defaultsKey) private var touchpad: TouchpadMode = .clickOnly
+    @AppStorage(GyroAim.modeKey) private var gyroMode: GyroAim.Mode = .off
+    @AppStorage(GyroAim.sensitivityKey) private var gyroSensitivity = 1.5
+    @AppStorage(GyroAim.invertKey) private var gyroInvertY = false
     @AppStorage(DebugLogs.defaultsKey) private var debugLogs = DebugLogs.enabledByDefault
     @AppStorage(VideoRecording.defaultsKey) private var recordVideo = false
     @AppStorage(DisplayBuffering.defaultsKey) private var buffering: DisplayBuffering = .triple
@@ -72,7 +75,7 @@ struct SettingsView: View {
             Section("60 fps output") {
                 LabeledContent("Frame generation", value: AppleLLFIInterpolator.isSupported ? "Apple ML" : "Unavailable")
                 Picker("Game preset", selection: presetBinding) {
-                    ForEach(Self.presets) { Text($0.title).tag($0) }
+                    ForEach(StreamPreset.allCases) { Text($0.title).tag($0) }
                 }
                 LabeledContent("Maximum bitrate") {
                     HStack {
@@ -80,6 +83,9 @@ struct SettingsView: View {
                             .accessibilityLabel("Maximum bitrate in megabits per second")
                         Text("\(model.settings.bitrateKbps / 1000) Mbps").monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
+                }
+                if model.settings.bitrateKbps > 100_000 {
+                    Text("Experimental high bitrate. Use a fast wired connection. Lower the limit if playback stalls.").settingsHelp()
                 }
                 if model.coordinator.isActive { Text("Reconnect to apply stream changes.").settingsHelp() }
             }
@@ -178,6 +184,17 @@ struct SettingsView: View {
                     ForEach(TouchpadMode.allCases) { Text($0.title).tag($0) }
                 }
                 ControllerMappingView()
+                Picker("Gyro to right stick", selection: $gyroMode) {
+                    ForEach(GyroAim.Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                if gyroMode != .off {
+                    LabeledContent("Aim sensitivity") {
+                        Slider(value: $gyroSensitivity, in: 0.25...4, step: 0.25)
+                        Text(gyroSensitivity, format: .number.precision(.fractionLength(2))).monospacedDigit()
+                    }
+                    Toggle("Invert vertical gyro aim", isOn: $gyroInvertY)
+                    Text("For games without gyro aiming. Turn off in-game gyro aiming to avoid double input.").settingsHelp()
+                }
             }
             Section("Diagnostics") {
                 Toggle("Performance overlay (⇧⌘O)", isOn: $model.settings.showOverlay)
@@ -207,11 +224,9 @@ struct SettingsView: View {
     }
 
     private var bitrateRange: ClosedRange<Double> {
-        let limits = StreamSettingsLimits.bitrateRangeKbps
+        let limits = StreamSettingsLimits.bitrateRangeKbps(fps: model.settings.streamFPS)
         return Double(limits.lowerBound) / 1000...Double(limits.upperBound) / 1000
     }
-
-    private static let presets: [StreamPreset] = [.p1080fps30, .p1080fps60, .p720fps30, .p720fps60]
 
     private var presetBinding: Binding<StreamPreset> {
         Binding {

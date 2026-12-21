@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// One PS5 Remote Play session over the FrameliftCore bridge (Veyra's ChiakiBackend on chiaki-ng).
 import Foundation
 import FrameliftCore
 
@@ -16,13 +15,9 @@ struct InternetConnection: CustomStringConvertible, CustomDebugStringConvertible
 }
 
 final class RemotePlaySession: ControllerSink {
-    /// Called on the core's video worker with each Annex-B access unit (or codec config).
     var onVideo: ((EncodedVideoUnit) -> Void)?
-    /// Called on the core's session thread.
     var onAudio: ((PCMChunk) -> Void)?
-    /// Delivered on the main queue.
     var onEvent: ((SessionEvent) -> Void)?
-    /// Called on the core's session thread.
     var onFeedback: ((ControllerFeedbackEvent) -> Void)?
 
     private let host: String
@@ -34,7 +29,6 @@ final class RemotePlaySession: ControllerSink {
     private var box: Unmanaged<CallbackBox>?
     private var diagnosticsTimer: DispatchSourceTimer?
 
-    /// Retained across the C boundary as the callbacks' `user`; released only after vr_session_stop joined.
     private final class CallbackBox {
         weak var session: RemotePlaySession?
         let codec: VideoCodecKind
@@ -51,8 +45,6 @@ final class RemotePlaySession: ControllerSink {
         self.internet = internet
     }
 
-    /// The last reference may drop inside a core callback (which holds a temporary strong ref);
-    /// stopping inline would make the session thread join itself, so stop on a GCD worker.
     deinit {
         diagnosticsTimer?.cancel()
         guard let handle else { return }
@@ -116,7 +108,6 @@ final class RemotePlaySession: ControllerSink {
         if Diagnostics.shared.enabled { startDiagnosticsTimer() }
     }
 
-    /// Once per second while streaming: one "core ..." line into Diagnostics.shared.
     private func startDiagnosticsTimer() {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -128,7 +119,6 @@ final class RemotePlaySession: ControllerSink {
         diagnosticsTimer = timer
     }
 
-    /// Stops and joins the core session. Blocks briefly: call off the main thread when possible.
     func stop() {
         lock.lock()
         let session = handle
@@ -153,7 +143,6 @@ final class RemotePlaySession: ControllerSink {
         withHandle { _ = vr_session_set_login_pin($0, pin) }
     }
 
-    /// Ask the console for a new IDR (decoder error / lost references).
     func requestKeyframe() {
         withHandle { _ = vr_session_request_idr($0) }
     }
@@ -186,7 +175,6 @@ final class RemotePlaySession: ControllerSink {
         withHandle { _ = vr_session_set_controller($0, &c) }
     }
 
-    /// Full core telemetry (Veyra queues, chiaki packet/FEC counters, delivery latency); refreshed every 100 ms.
     var diagnostics: VRDiagnostics {
         var result = VRDiagnostics()
         withHandle { result = vr_session_diagnostics($0) }
@@ -199,15 +187,11 @@ final class RemotePlaySession: ControllerSink {
         return result
     }
 
-    /// Runs `body` with the live handle while holding the lock, so stop() can't free it underneath.
-    /// The bridge calls used here only post to the core and return immediately.
     private func withHandle(_ body: (OpaquePointer) -> Void) {
         lock.lock()
         defer { lock.unlock() }
         if let handle { body(handle) }
     }
-
-    // MARK: - C callbacks (core session thread)
 
     private static func session(_ user: UnsafeMutableRawPointer?) -> (CallbackBox, RemotePlaySession)? {
         guard let user else { return nil }

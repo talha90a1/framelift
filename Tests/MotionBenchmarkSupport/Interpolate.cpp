@@ -10,7 +10,6 @@
 
 namespace veyra::portable {
 namespace {
-
 inline float smoothstep(float e0, float e1, float x) {
     if (e1 <= e0) return x < e0 ? 0.f : 1.f;
     const float t = std::clamp((x - e0) / (e1 - e0), 0.f, 1.f);
@@ -18,7 +17,6 @@ inline float smoothstep(float e0, float e1, float x) {
 }
 
 float sampleMask(const Gray& m, float u, float v) {
-    // u, v in 0..1 over the picture.
     const float x = std::clamp(u * float(m.width) - 0.5f, 0.f, float(m.width - 1));
     const float y = std::clamp(v * float(m.height) - 0.5f, 0.f, float(m.height - 1));
     const int x0 = int(x), y0 = int(y), x1 = std::min(x0 + 1, m.width - 1), y1 = std::min(y0 + 1, m.height - 1);
@@ -28,7 +26,7 @@ float sampleMask(const Gray& m, float u, float v) {
     return (top + (bottom - top) * fy) / 255.f;
 }
 
-}  // namespace
+}
 
 void sampleBilinear(const Bgra& image, float x, float y, float out[4]) {
     if (!std::isfinite(x)) x = 0;
@@ -63,9 +61,6 @@ bool interpolate(const Bgra& a, const Bgra& b, const MotionField& forward, const
     }
     const bool useMask = mask && !mask->empty();
     const float W = float(a.width), H = float(a.height);
-    // Crosshair Hold and Subtitle Hold: inside each zone, frame generation samples the filled copy of each real
-    // frame (the overlay is not there to be moved), and the overlay's own pixels are laid back afterwards. The two
-    // zones never overlap (the square round the centre, the band near the bottom).
     const HoldPair* zones[2] = {nullptr, nullptr};
     int zoneCount = 0;
     for (const HoldPair* z : {hold, subtitles}) {
@@ -76,7 +71,6 @@ bool interpolate(const Bgra& a, const Bgra& b, const MotionField& forward, const
     }
     const bool useHold = zoneCount > 0;
     const bool useBoxes = protect && protect->any();
-    // A sample whose four pixels all lie in a zone comes from that zone's filled copy; any other from the frame.
     auto take = [&](const Bgra& frame, bool second, float sx, float sy, float o[4]) {
         for (int i = 0; i < zoneCount; ++i) {
             const HoldPair& z = *zones[i];
@@ -111,9 +105,6 @@ bool interpolate(const Bgra& a, const Bgra& b, const MotionField& forward, const
                 float lock = 0.f;
                 if (useMask) lock = sampleMask(*mask, px / W, py / H);
                 const uint8_t* held = nearer.pixel(x, y);
-                // A held pixel: the real frames' own pixel, plus the share of the background's change that
-                // shows through it. Where nothing is held (the given pixels are the real ones and all of the
-                // change shows) the statement would give the generated pixel back, so it is not run.
                 bool holdHere = false;
                 float shows = 1.f;
                 const uint8_t *ra = nullptr, *rb = nullptr, *qa = nullptr, *qb = nullptr;
@@ -128,7 +119,6 @@ bool interpolate(const Bgra& a, const Bgra& b, const MotionField& forward, const
                     shows = float(level) / float(kShowsFull);
                     break;
                 }
-                // HUD protection: the older real frame, over everything else (Windows: exclusion after HUD lock).
                 const float box = useBoxes ? protect->weight(px, py, a.width, a.height) : 0.f;
                 const uint8_t* older = a.pixel(x, y);
                 for (int c = 0; c < 3; ++c) {

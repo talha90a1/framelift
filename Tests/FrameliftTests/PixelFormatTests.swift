@@ -5,7 +5,6 @@ import Metal
 import Testing
 @testable import Framelift
 
-/// Pixel conversion and upscaling for 10-bit decoder output.
 struct PixelFormatTests {
     private let wideTags = ColourTags(
         matrix: kCVImageBufferYCbCrMatrix_ITU_R_2020 as String,
@@ -13,7 +12,6 @@ struct PixelFormatTests {
         transfer: kCVImageBufferTransferFunction_ITU_R_709_2 as String,
         fullRange: false)
 
-    /// Video-range 10-bit Y'CbCr: 64 is black and 940 is white (code value 1.0 on the layer).
     @Test(arguments: [Upscaler.sharp, .metalFX])
     func tenBitVideoRangeMapsToFullCodeRange(upscaler: Upscaler) throws {
         let ctx = try RenderContext.shared()
@@ -21,7 +19,7 @@ struct PixelFormatTests {
         encoder.colour = ColourMapping.decide(wideTags, mode: .automatic)
         encoder.upscaler = upscaler
         let (fw, fh) = (64, 36)
-        let (tw, th) = (128, 72)  // an upscale, so MetalFX runs when chosen
+        let (tw, th) = (128, 72)
         for (y, expected) in [(940, 1023), (64, 0), (502, 511)] {
             let frame = try Self.frame(width: fw, height: fh, y: UInt16(y), c: 512)
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgr10a2Unorm, width: tw, height: th, mipmapped: false)
@@ -43,7 +41,6 @@ struct PixelFormatTests {
         }
     }
 
-    /// An x420 (10-bit video range) IOSurface frame of one colour; samples sit in the top 10 bits.
     static func frame(width: Int, height: Int, y: UInt16, c: UInt16,
                       format: OSType = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange) throws -> CVPixelBuffer {
         var pb: CVPixelBuffer?

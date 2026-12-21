@@ -1,11 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Multi-threaded stress for SessionInbox/VideoIngress/AudioIngress (the code between chiaki's
-// callback threads and the bridge's delivery thread). Producers play chiaki (valid and corrupt
-// samples, events, stale tokens across generations); one consumer plays the bridge owner; the
-// controller cycles generations in the documented order. Run under TSan and ASan/UBSan.
-// Before the stress run, deterministic regression checks: the Chiaki video-callback decision
-// (only non-Annex-B payloads may return false) and the log redactor's hexdump rules.
-// Usage: core_stress <seconds>
 #include "ControllerOutbox.h"
 #include "LogRedaction.h"
 #include "framelift/remoteplay/SessionInbox.h"
@@ -48,9 +41,6 @@ std::vector<uint8_t> nal(std::initializer_list<uint8_t> header, std::mt19937& rn
     return out;
 }
 
-
-// Regression: if a keyframe request gates the ingress and the callback returns false for P frames,
-// Chiaki drops each reference frame and reports every following frame corrupt. Assert what Chiaki receives.
 int regressionFailures = 0;
 #define EXPECT(cond)                                                                   \
     do {                                                                               \
@@ -96,7 +86,6 @@ void regressionVideoCallback() {
     };
     auto accepted = [&](VideoDelivery d) { return chiakiVideoCallbackResult(d); };
 
-    // P frame before the first IDR: dropped by the ingress, accepted for Chiaki.
     auto d = deliver(SampleKind::AccessUnit, pframe(), frame++);
     EXPECT(d == VideoDelivery::Discarded && accepted(d));
     EXPECT(accepted(deliver(SampleKind::CodecConfig, config(), std::nullopt)));
@@ -104,7 +93,6 @@ void regressionVideoCallback() {
     EXPECT(deliver(SampleKind::AccessUnit, pframe(), frame++) == VideoDelivery::Queued);
     while (inbox.tryVideo(monotonic100ns())) {}
 
-    // App keyframe request (vr_session_request_idr): arms the console IDR request, never gates.
     inbox.requestIdr(g);
     EXPECT(inbox.takeIdrRequest(monotonic100ns()));
     d = deliver(SampleKind::AccessUnit, pframe(), frame++);
@@ -112,7 +100,6 @@ void regressionVideoCallback() {
     EXPECT(!inbox.snapshot().video.waitingForIdr);
     while (inbox.tryVideo(monotonic100ns())) {}
 
-    // Internal recovery gate (decodeFailed): P frames dropped by the ingress, still true for Chiaki.
     inbox.decodeFailed(g);
     for (int i = 0; i < 20; ++i) {
         d = deliver(SampleKind::AccessUnit, pframe(), frame++);
@@ -124,13 +111,11 @@ void regressionVideoCallback() {
         EXPECT(unit && unit->resetDecoder && unit->configBefore);
     }
 
-    // Queue full with no consumer: never a false return.
     for (int i = 0; i < int(limits.maxFrames) * 4; ++i) EXPECT(accepted(deliver(SampleKind::AccessUnit, pframe(), frame++)));
     while (inbox.tryVideo(monotonic100ns())) {}
 
-    // Repeated frame index, frames lost, reference recovered, too old, bad dimensions: all accepted.
     EXPECT(accepted(deliver(SampleKind::AccessUnit, idr(), frame)));
-    EXPECT(accepted(deliver(SampleKind::AccessUnit, pframe(), frame))); // same index again
+    EXPECT(accepted(deliver(SampleKind::AccessUnit, pframe(), frame)));
     ++frame;
     {
         auto s = makeSample(token, SampleKind::AccessUnit, pframe(), frame++);
@@ -140,37 +125,33 @@ void regressionVideoCallback() {
         s.referenceRecovered = true;
         EXPECT(accepted(deliverChiakiVideo(token, std::move(s))));
         s = makeSample(token, SampleKind::AccessUnit, idr(), frame++);
-        s.arrival100ns -= 5000000; // 500 ms old
+        s.arrival100ns -= 5000000;
         EXPECT(accepted(deliverChiakiVideo(token, std::move(s))));
         s = makeSample(token, SampleKind::AccessUnit, idr(), frame++);
-        s.width = s.height = 0; // profile metadata missing
+        s.width = s.height = 0;
         EXPECT(accepted(deliverChiakiVideo(token, std::move(s))));
-        s = makeSample(token, SampleKind::AccessUnit, config(), frame++); // valid Annex-B, wrong kind
+        s = makeSample(token, SampleKind::AccessUnit, config(), frame++);
         EXPECT(accepted(deliverChiakiVideo(token, std::move(s))));
     }
 
-    // Genuinely malformed payloads are the only false returns.
     d = deliver(SampleKind::AccessUnit, {0x12, 0x34, 0x56, 0x78}, frame++);
     EXPECT(d == VideoDelivery::Malformed && !accepted(d));
     d = deliver(SampleKind::AccessUnit, {}, frame++);
     EXPECT(d == VideoDelivery::Malformed && !accepted(d));
 
-    // Stale generation and an invalidated inbox: accepted for Chiaki, nothing queued.
     inbox.invalidate();
     d = deliver(SampleKind::AccessUnit, idr(), frame++);
     EXPECT(d == VideoDelivery::Discarded && accepted(d));
     inbox.finishStop();
     auto next = inbox.begin(monotonic100ns());
-    d = deliver(SampleKind::AccessUnit, idr(), frame++); // old token
+    d = deliver(SampleKind::AccessUnit, idr(), frame++);
     EXPECT(d == VideoDelivery::Discarded && accepted(d));
     inbox.invalidate();
     inbox.finishStop();
     (void)next;
 }
 
-// ---- Regression (Framelift: ported from 86383c70): the owner samples its clock before
-// SessionInbox::tryVideo takes the lock. A frame chiaki stamps and queues in between carries a later
-// stamp; it must be handed out, not taken for expired (which emptied the queue until the next IDR).
+// From 86383c70. A frame queued after the clock sample must not expire.
 void regressionReaderClockBehind() {
     std::mt19937 rng(43);
     std::vector<uint8_t> config;
@@ -181,7 +162,7 @@ void regressionReaderClockBehind() {
     QueueLimits limits;
     SessionInbox inbox(limits);
     auto token = inbox.begin(monotonic100ns());
-    const auto readerNow = monotonic100ns() - 1; // the reader's sample, taken before the push
+    const auto readerNow = monotonic100ns() - 1;
     EXPECT(deliverChiakiVideo(token, makeSample(token, SampleKind::CodecConfig, config)) == VideoDelivery::Queued);
     EXPECT(deliverChiakiVideo(token, makeSample(token, SampleKind::AccessUnit, nal({19 << 1, 1}, rng, 300), 0)) ==
            VideoDelivery::Queued);
@@ -191,7 +172,6 @@ void regressionReaderClockBehind() {
         const auto v = inbox.snapshot().video;
         EXPECT(v.recoveries == 0 && !v.waitingForIdr);
     }
-    // A frame that really waited longer than the limit still resets the queue.
     auto old = makeSample(token, SampleKind::AccessUnit, nal({1 << 1, 1}, rng, 120), 1);
     const auto stamped = old.arrival100ns;
     EXPECT(deliverChiakiVideo(token, std::move(old)) == VideoDelivery::Queued);
@@ -204,9 +184,7 @@ void regressionReaderClockBehind() {
     inbox.finishStop();
 }
 
-// ---- Controller order (ControllerOutbox / PushFPS ControllerQueue). The bridge owner drains the
-// outbox once per loop and submits each state to chiaki in that order (Bridge.cpp). A press and a
-// release within one owner tick must both come out, in order; sticks and motion must not queue.
+// PushFPS ControllerQueue preserves both edges between owner ticks.
 void regressionControllerOrder() {
     using S = ControllerState;
     constexpr HostTime ms = 10000;
@@ -221,7 +199,6 @@ void regressionControllerOrder() {
     std::vector<S> out;
     const HostTime t0 = 1000 * ms;
 
-    // Press and release between two owner reads, with stick motion around them.
     {
         ControllerOutbox q;
         EXPECT(q.push(pad(0, 10), t0));
@@ -234,9 +211,8 @@ void regressionControllerOrder() {
                out[2].buttons == 0 && out[2].leftX == 40);
         out.clear();
         q.drain(t0 + 5, out);
-        EXPECT(out.empty()); // nothing waits: the owner submits nothing new
+        EXPECT(out.empty());
     }
-    // A quick double tap and a chord, all within one tick: every edge, in order.
     {
         ControllerOutbox q;
         const std::uint32_t order[] = {S::Square, 0, S::Square, S::Square | S::R1, S::R1, 0};
@@ -247,7 +223,6 @@ void regressionControllerOrder() {
         for (std::size_t i = 0; i < out.size() && i < 6; ++i) EXPECT(out[i].buttons == order[i]);
         out.clear();
     }
-    // A short L2 pull across trigger bands is not collapsed to its last faint value.
     {
         ControllerOutbox q;
         EXPECT(q.push(pad(0, 0, 0), t0));
@@ -257,7 +232,6 @@ void regressionControllerOrder() {
         EXPECT(out.size() == 3 && out[1].l2 == 200 && out[2].l2 == 30);
         out.clear();
     }
-    // Sticks only: they coalesce into one state with the newest values.
     {
         ControllerOutbox q;
         for (int i = 0; i < 50; ++i) EXPECT(q.push(pad(S::L1, std::int16_t(i * 100)), t0 + i));
@@ -266,7 +240,6 @@ void regressionControllerOrder() {
         EXPECT(out.size() == 1 && out[0].leftX == 4900 && out[0].buttons == S::L1);
         out.clear();
     }
-    // Motion: every IMU sample once, in order, also when an edge splits the batch.
     {
         ControllerOutbox q;
         for (int i = 0; i < 10; ++i) {
@@ -275,7 +248,7 @@ void regressionControllerOrder() {
             s.motionTimestampUs = 1000 + std::uint64_t(i) * 1000;
             s.gyro = {float(i), 0, 0};
             EXPECT(q.push(s, t0 + i));
-            if (i == 7) EXPECT(q.push(s, t0 + i)); // repeated sample (button event without new IMU)
+            if (i == 7) EXPECT(q.push(s, t0 + i));
         }
         q.drain(t0 + 20, out);
         EXPECT(out.size() == 2);
@@ -286,7 +259,6 @@ void regressionControllerOrder() {
         for (std::size_t i = 0; i < stamps.size(); ++i) EXPECT(stamps[i] == 1000 + i * 1000);
         out.clear();
     }
-    // Bounded: a mash of edges never holds more than kMaxPending, then fails safe.
     {
         ControllerOutbox q;
         bool fitted = true;
@@ -294,7 +266,7 @@ void regressionControllerOrder() {
         EXPECT(!fitted && q.pending() <= ControllerQueue::kMaxPending && q.stats().overflows >= 1);
         q.drain(t0 + 100, out);
         EXPECT(!out.empty() && out.size() <= ControllerQueue::kMaxPending);
-        EXPECT(!out.empty() && out.back().buttons == S::Cross); // ends at the newest truth
+        EXPECT(!out.empty() && out.back().buttons == S::Cross);
         out.clear();
     }
 }
@@ -304,7 +276,6 @@ void regressionRedaction() {
         std::string out;
         return framelift::redactLogLine(line, out);
     };
-    // The leaked line: last row of chiaki_log_hexdump (offset 0x10, one byte 0x64, ASCII "d").
     EXPECT(!keeps("    10 64                                              d               "));
     EXPECT(!keeps("     0 10 64 00 01 a3 ff                                .d....          "));
     EXPECT(!keeps("     0 10 64                                            .d"));
@@ -313,7 +284,6 @@ void regressionRedaction() {
     EXPECT(!keeps("1064"));
     EXPECT(!keeps("ab cd ef"));
     EXPECT(!keeps("offset 0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f  0123456789abcdef"));
-    // Ordinary upstream lines survive.
     EXPECT(keeps("Received presumably invalid Session Id:"));
     EXPECT(keeps("Received Session Id is too short"));
     EXPECT(keeps("Detected missing or corrupt frame(s) from 2 to 3"));
@@ -324,7 +294,6 @@ void regressionRedaction() {
     EXPECT(keeps("FEC successful"));
     EXPECT(keeps("Received IDR frame, resuming decode"));
 
-    // Continuation rule: rows after a "...:" intro are dropped until the first normal line.
     framelift::LogRedactor r;
     std::string out;
     EXPECT(r.redact("Received presumably invalid Session Id:", out));
@@ -333,7 +302,7 @@ void regressionRedaction() {
     EXPECT(!r.redact("    10 64                                              d               ", out));
     EXPECT(!r.redact("    indented continuation without hex", out));
     EXPECT(r.redact("Received Session Id is too short", out) && out == "Received Session Id is too short");
-    EXPECT(r.redact("    a normal line after the dump ended", out)); // state disarmed
+    EXPECT(r.redact("    a normal line after the dump ended", out));
     EXPECT(r.redact("Detected missing or corrupt frame(s) from 2 to 3", out));
 }
 
@@ -355,22 +324,22 @@ void producer(unsigned seed) {
         s.height = 1080;
         s.arrival100ns = monotonic100ns();
         std::vector<uint8_t> bytes;
-        if (roll < 5) { // config: VPS+SPS+PPS
+        if (roll < 5) {
             s.kind = SampleKind::CodecConfig;
             for (uint8_t t : {32, 33, 34}) {
                 auto n = nal({uint8_t(t << 1), 1}, rng, 8);
                 bytes.insert(bytes.end(), n.begin(), n.end());
             }
-        } else if (roll < 12) { // IDR
+        } else if (roll < 12) {
             bytes = nal({19 << 1, 1}, rng, 200 + rng() % 2000);
-        } else if (roll < 90) { // P frame, sometimes with loss/recovery metadata
+        } else if (roll < 90) {
             bytes = nal({1 << 1, 1}, rng, 50 + rng() % 4000);
             if (rng() % 50 == 0) s.framesLost = 1 + int(rng() % 3);
             if (rng() % 80 == 0) s.referenceRecovered = true;
-        } else if (roll < 95) { // corrupt / truncated
+        } else if (roll < 95) {
             bytes.resize(rng() % 64);
             for (auto& b : bytes) b = uint8_t(rng());
-        } else { // events
+        } else {
             switch (rng() % 4) {
             case 0: token->connected(); break;
             case 1: token->loginPinRequired(); break;
@@ -420,7 +389,7 @@ void consumer(SessionInbox& inbox) {
         (void)inbox.status();
     }
 }
-} // namespace
+}
 
 int main(int argc, char** argv) {
     const int seconds = argc > 1 ? std::atoi(argv[1]) : 10;
@@ -448,8 +417,6 @@ int main(int argc, char** argv) {
     uint64_t generations = 1;
     while (std::chrono::steady_clock::now() < end) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20 + rng() % 200));
-        // Generation change in the documented order. Producers may still hold the old token:
-        // its calls must be rejected as stale (weak ownership + generation check).
         inbox.invalidate();
         inbox.finishStop();
         auto next = inbox.begin(monotonic100ns());

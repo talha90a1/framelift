@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Sony sign-in for local pairing and optional internet Remote Play.
 import AppKit
 import Combine
 import SwiftUI
 import WebKit
 
 enum PSNSignIn {
-    // Public Remote Play client credentials used by chiaki-ng and PXPlay's documented flow.
     private static let clientID = "ba495a24-818c-472b-b12d-ff231c1b5745"
     private static let clientSecret = "mvaiZkRsAsI1IBkY"
     private static let redirect = "https://remoteplay.dl.playstation.net/remoteplay/redirect"
@@ -53,7 +51,6 @@ enum PSNSignIn {
         }
     }
 
-    /// The one-time code if `url` is the Remote Play redirect, else nil.
     static func code(fromRedirect url: URL) -> String? {
         guard url.scheme == "https", url.host == "remoteplay.dl.playstation.net",
               url.path == "/remoteplay/redirect", url.user == nil, url.password == nil,
@@ -63,7 +60,6 @@ enum PSNSignIn {
         return code
     }
 
-    /// Exchanges the redirect code for the account id (Base64 of the 8-byte little-endian user id).
     struct Account {
         let accountIDBase64: String
         let onlineID: String?
@@ -76,8 +72,6 @@ enum PSNSignIn {
         req.httpMethod = "POST"
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        // application/x-www-form-urlencoded with every reserved character escaped (a '+' in the code
-        // would otherwise arrive as a space).
         let safe = CharacterSet.alphanumerics.union(.init(charactersIn: "-._~"))
         func enc(_ v: String) -> String { v.addingPercentEncoding(withAllowedCharacters: safe) ?? v }
         req.httpBody = Data("grant_type=authorization_code&code=\(enc(code))&redirect_uri=\(enc(redirect))&scope=\(enc(scope))".utf8)
@@ -91,7 +85,6 @@ enum PSNSignIn {
             let infoURL = URL(string: tokenURL.absoluteString + "/" + escaped)
         else { throw Failure.badResponse }
 
-        // GET <token endpoint>/<quoted token>, built as a string so the token is escaped exactly once.
         var info = URLRequest(url: infoURL)
         info.timeoutInterval = 30
         info.setValue(auth, forHTTPHeaderField: "Authorization")
@@ -139,9 +132,6 @@ enum PSNSignIn {
     }
 }
 
-/// Reads the address of the front tab of the user's default browser while they sign in, so the Sony
-/// redirect is picked up without copy/paste. Uses Apple Events (one-time "control <browser>" consent).
-/// ASWebAuthenticationSession can't be used: Sony's https redirect is on a domain this app can't claim.
 @MainActor
 final class BrowserSignInWatcher {
     struct Browser { let name: String; let urlScript: String; let closeScript: String }
@@ -153,13 +143,10 @@ final class BrowserSignInWatcher {
         "com.operasoftware.Opera", "org.chromium.Chromium",
     ]
 
-    /// The default browser, if it can be scripted; nil means fall back to the clipboard.
     let browser: Browser?
     let browserURL: URL?
     private var timer: Timer?
     private var denied = false
-    /// Set once the front tab showed Sony's sign-in page during this attempt. A redirect tab left over
-    /// from an earlier attempt (expired code) is ignored until then.
     private var sawSignInPage = false
 
     init() {
@@ -188,7 +175,6 @@ final class BrowserSignInWatcher {
 
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
 
-    /// Polls the front tab until it shows the Sony redirect; `onError` reports a missing Apple Events consent.
     func start(onCode: @escaping (String) -> Void, onError: @escaping (String) -> Void) {
         stop()
         sawSignInPage = false
@@ -210,7 +196,7 @@ final class BrowserSignInWatcher {
                 }
                 guard self.sawSignInPage, let code = PSNSignIn.code(fromRedirect: url) else { return }
                 self.stop()
-                _ = NSAppleScript(source: browser.closeScript)?.executeAndReturnError(nil)  // close the redirect tab
+                _ = NSAppleScript(source: browser.closeScript)?.executeAndReturnError(nil)
                 NSApp.activate()
                 onCode(code)
             }
@@ -220,8 +206,6 @@ final class BrowserSignInWatcher {
     func stop() { timer?.invalidate(); timer = nil }
 }
 
-/// Sheet: sign in on Sony's page in the user's default browser (its password AutoFill works there);
-/// embedded page and clipboard are fallbacks.
 struct PSNSignInSheet: View {
     var onAccountID: (PSNSignIn.Account) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -294,7 +278,6 @@ struct PSNSignInSheet: View {
             })
     }
 
-    /// Fallback for browsers without scripting, or when Automation access was declined.
     private func checkClipboard() {
         let pb = NSPasteboard.general
         guard pb.changeCount != lastPasteboardChange else { return }
@@ -302,7 +285,7 @@ struct PSNSignInSheet: View {
         guard let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
             let url = URL(string: text), let code = PSNSignIn.code(fromRedirect: url)
         else { return }
-        pb.clearContents()  // the one-time code shouldn't linger on the clipboard
+        pb.clearContents()
         handle(code: code)
     }
 
@@ -331,7 +314,7 @@ private struct PSNWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()  // no cookies or tokens survive the sheet
+        config.websiteDataStore = .nonPersistent()
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.load(URLRequest(url: PSNSignIn.loginURL))

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Removes personal data from log text before export: addresses, PSN ids, console and Mac names, user name.
 import Foundation
 import SystemConfiguration
 
@@ -36,7 +35,6 @@ struct RedactionContext: Sendable {
     }
 }
 
-/// Stateful so a value gets the same numbered token (`<ip-1>`) everywhere in one export.
 final class LogRedactor {
     private typealias Rule = (regex: NSRegularExpression, token: (String) -> String)
 
@@ -45,14 +43,12 @@ final class LogRedactor {
     private let userRule: NSRegularExpression?
     private var tokens: [String: [String: Int]] = [:]
 
-    /// Names too generic to scrub without mangling ordinary log text ("The PS5 refused ...").
     private static let genericNames: Set<String> = ["ps5", "ps4", "playstation", "playstation 5", "console", "localhost", "mac", "user"]
 
     private static let email = regex(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
     private static let otherUserHome = regex(#"/Users/(?!Shared\b)[^/\s]+"#)
     private static let targetLine = regex(#"(target ps\d )(.+?)( host=)"#)
     private static let hostName = regex(#"(?<=\bhost=)[A-Za-z][\w.-]*"#)
-    /// A 12-character base64 value (8 bytes) after the word "account".
     private static let accountID = regex(#"(?i)(\baccount[\w ]{0,12}?[\s:="']{1,3})([A-Za-z0-9+/]{11}=)(?![A-Za-z0-9+/=])"#)
     private static let macAddress = regex(#"(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"#)
     private static let ipv6Candidate = regex(#"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:[0-9A-Fa-f]{1,4}|\d{1,3}(?:\.\d{1,3}){3})?(?:%\w+)?(?![\w:]|\.\d)"#)
@@ -81,7 +77,6 @@ final class LogRedactor {
             .map { value, token in (Self.wholeWord(value), { _ in token }) }
     }
 
-    /// Redacts each line of `text`.
     func redact(_ text: String) -> String {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { redactLine(String($0)) }.joined(separator: "\n")
     }
@@ -103,9 +98,6 @@ final class LogRedactor {
         return line
     }
 
-    // MARK: rules
-
-    /// "target ps5 <nickname> host=..." names the console even when it is no longer paired.
     private static func replaceTargetLine(_ line: String) -> String {
         let ns = line as NSString
         guard let m = targetLine.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return line }
@@ -136,8 +128,6 @@ final class LogRedactor {
         return "<\(kind)-\(n)>"
     }
 
-    // MARK: helpers
-
     static func isIPv6(_ candidate: String) -> Bool {
         let address = candidate.split(separator: "%", maxSplits: 1).first.map(String.init) ?? candidate
         guard address.contains(where: \.isHexDigit) else { return false }
@@ -149,17 +139,14 @@ final class LogRedactor {
         try! NSRegularExpression(pattern: pattern)
     }
 
-    /// Case-insensitive literal match not touching other word characters.
     private static func wholeWord(_ value: String) -> NSRegularExpression {
         regex("(?i)(?<![\\w])" + NSRegularExpression.escapedPattern(for: value) + "(?![\\w])")
     }
 
-    /// Replaces each match with `transform(matchText)`; nil keeps the match.
     private static func replace(_ regex: NSRegularExpression, in line: String, group: Int = 0, _ transform: (String) -> String?) -> String {
         let ns = line as NSString
         let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else { return line }
-        // Transform in reading order so numbered tokens follow first appearance; splice from the end.
         let edits = matches.compactMap { m -> (NSRange, String)? in
             let range = m.range(at: group)
             return transform(ns.substring(with: range)).map { (range, $0) }
@@ -167,7 +154,6 @@ final class LogRedactor {
         return splice(edits, into: ns)
     }
 
-    /// Applies non-overlapping edits given in ascending order.
     private static func splice(_ edits: [(NSRange, String)], into text: NSString) -> String {
         var result = text
         for (range, replacement) in edits.reversed() {

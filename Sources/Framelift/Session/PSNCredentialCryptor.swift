@@ -37,7 +37,6 @@ struct DeviceCredentialCryptor: PSNCredentialCryptor {
         else { throw Failure.unavailable }
         let key = try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl: access, authenticationContext: context())
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: .P256_SHA256_AES_GCM_256, info: info)
-        // This representation is encrypted by the Secure Enclave; it isn't the raw private key.
         let envelope = Envelope(
             protectedKey: key.dataRepresentation, encapsulatedKey: sender.encapsulatedKey,
             ciphertext: try sender.seal(data))

@@ -21,7 +21,6 @@ Pyramid pyramid(const uint8_t *pixels, int width, int height) {
 void pack(const MotionField& field,std::vector<float>& out) {
     out.resize(field.vx.size()*2);
     for(size_t i=0;i<field.vx.size();++i) {
-        // Match the portable renderer's 1/16-pixel vector texture precision.
         out[2*i]=std::clamp(std::round(field.vx[i]*16),-32768.f,32767.f)/16;
         out[2*i+1]=std::clamp(std::round(field.vy[i]*16),-32768.f,32767.f)/16;
     }

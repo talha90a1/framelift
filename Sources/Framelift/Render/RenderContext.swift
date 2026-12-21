@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Shared Metal state for the render module: device, queue, runtime-compiled shader library
-// (builds do not need the Metal toolchain) and helpers to wrap 420v IOSurface planes.
 import CoreVideo
 import Foundation
 import Metal
@@ -20,7 +18,6 @@ enum RenderError: Error, CustomStringConvertible {
 }
 
 enum ShaderLibrary {
-    /// Where the last library came from (the Shaders folder path, or "inline").
     nonisolated(unsafe) private(set) static var loadedFrom = "none"
 
     static func source(in host: Bundle = .main) -> (String, String) {
@@ -51,7 +48,6 @@ enum ShaderLibrary {
     }
 }
 
-/// One per process: shader compilation costs ~100 ms, so it is shared by every engine.
 final class RenderContext: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -92,8 +88,6 @@ final class RenderContext: @unchecked Sendable {
         return p
     }
 
-    /// Zero-copy read view of one plane (CVMetalTextureCache). Keep the CVMetalTexture alive
-    /// until the GPU work using it has completed.
     func planeTexture(_ buffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> (MTLTexture, CVMetalTexture)? {
         let w = CVPixelBufferGetWidthOfPlane(buffer, plane), h = CVPixelBufferGetHeightOfPlane(buffer, plane)
         var cv: CVMetalTexture?
@@ -103,7 +97,6 @@ final class RenderContext: @unchecked Sendable {
         return (tex, cv)
     }
 
-    /// Read views of both planes with formats for 8-bit (r8/rg8) or 10/16-bit (r16/rg16) 4:2:0.
     func yuvTextures(_ buffer: CVPixelBuffer) -> (y: MTLTexture, c: MTLTexture, keep: [CVMetalTexture])? {
         let deep = !PixelFormats.is8Bit420(buffer)
         guard CVPixelBufferGetPlaneCount(buffer) == 2,
@@ -113,7 +106,6 @@ final class RenderContext: @unchecked Sendable {
         return (y, c, [ky, kc])
     }
 
-    /// Writable view of one IOSurface plane (the texture retains the surface).
     func writablePlaneTexture(_ buffer: CVPixelBuffer, plane: Int, format: MTLPixelFormat) -> MTLTexture? {
         guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else { return nil }
         let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -179,9 +171,6 @@ struct PercentileWindow {
     }
 }
 
-/// GPU-only execution times (gpuEndTime - gpuStartTime) of the present command buffers, for
-/// the stats line. Wall time includes queueing; this does not, so a rise here
-/// means the GPU itself got slower (clocks/thermal), a rise only in wall time means waiting.
 final class GPUTiming: @unchecked Sendable {
     static let shared = GPUTiming()
     private let lock = NSLock()
@@ -193,7 +182,6 @@ final class GPUTiming: @unchecked Sendable {
         lock.lock(); present.add(ms); lock.unlock()
     }
 
-    /// "gpu present=p50/p90 therm=nominal"
     var summary: String {
         lock.lock(); defer { lock.unlock() }
         let therm: String

@@ -29,13 +29,11 @@ final class StreamRecorder: @unchecked Sendable {
         self.directory = directory
     }
 
-    /// Call for every unit handed to the decoder (any thread).
     func append(_ unit: EncodedVideoUnit) {
         lock.lock()
         defer { lock.unlock() }
         guard !done else { return }
         if file == nil {
-            // Start at parameter sets so the file decodes from its first byte.
             guard Self.hasParameterSets(unit) else { return }
             let url = directory.appendingPathComponent(unit.codec == .h264 ? "stream.h264" : "stream.h265")
             let tURL = directory.appendingPathComponent("stream.times.csv")
@@ -76,7 +74,6 @@ final class StreamRecorder: @unchecked Sendable {
         }
     }
 
-    /// Whether the Annex-B unit carries a VPS/SPS (HEVC 32/33, H.264 7).
     private static func hasParameterSets(_ unit: EncodedVideoUnit) -> Bool {
         let b = [UInt8](unit.data)
         var i = 0

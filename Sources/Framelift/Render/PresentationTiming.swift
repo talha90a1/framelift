@@ -19,7 +19,6 @@ struct PresentationTiming {
     }
     func snapshot(now: Double) -> Snapshot {
         var values = intervals.filter { $0.end > now - 10 }.map(\.seconds)
-        // Include an in-progress freeze; a hidden window breaks continuity explicitly.
         if let last, now - last > 0.2 { values.append(now - last) }
         guard !values.isEmpty else { return Snapshot() }
         let sorted = values.sorted()

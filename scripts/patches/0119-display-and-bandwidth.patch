@@ -1,0 +1,90 @@
+AGPL-3.0-only with the chiaki OpenSSL exception. Display guards adapted from Veyra 0ed32c8 and PushFPS b0c9dc4. Extended bandwidth negotiation adapted from beecrepaldi-afk/P5M-mac f12cfcf.
+
+--- a/lib/src/ctrl.c
++++ b/lib/src/ctrl.c
+@@ -1035,6 +1035,8 @@
+ 
+ static void ctrl_message_received_displaya(ChiakiCtrl *ctrl, uint8_t *payload, size_t payload_size)
+ {
++	if(payload_size < 1)
++		return;
+ 	if(payload[0] == 0x1)
+ 	{
+ 		ctrl->cant_displaya = true;
+@@ -1043,17 +1045,21 @@
+ 	{
+ 		ctrl->cant_displaya = false;
+ 		CHIAKI_LOGI(ctrl->session->log, "Ctrl received message that the stream can now display.");
+-		ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, false);
++		if(ctrl->session->display_sink.cantdisplay_cb)
++			ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, false);
+ 	}
+ }
+ 
+ static void ctrl_message_received_displayb(ChiakiCtrl *ctrl, uint8_t *payload, size_t payload_size)
+ {
++	if(payload_size < 2)
++		return;
+ 	if(ctrl->cant_displaya == true)
+ 	{
+ 		if(!(payload[0] == 0x01 && payload[1] == 0xff) && !ctrl->cant_displayb)
+ 		{
+-			ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
++			if(ctrl->session->display_sink.cantdisplay_cb)
++				ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
+ 			CHIAKI_LOGI(ctrl->session->log, "Ctrl received message that the stream can't display due to displaying some content that can't be streamed.");
+ 			ctrl->cant_displayb = true;
+ 		}
+@@ -1518,7 +1524,7 @@
+ 	else
+ 		CHIAKI_LOGE(session->log, "No valid Server Type in ctrl response");
+ 
+-	if(response.rp_prohibit)
++	if(response.rp_prohibit && session->display_sink.cantdisplay_cb)
+ 		ctrl->session->display_sink.cantdisplay_cb(ctrl->session->display_sink.user, true);
+ 
+ 	// if we already got more data than the header, put the rest in the buffer.
+--- a/lib/src/streamconnection.c
++++ b/lib/src/streamconnection.c
+@@ -1163,6 +1163,8 @@
+ 	launch_spec.max_fps = session->connect_info.video_profile.max_fps;
+ 	launch_spec.codec = session->connect_info.video_profile.codec;
+ 	launch_spec.bw_kbps_sent = session->connect_info.video_profile.bitrate;
++	if(launch_spec.bw_kbps_sent > 100000)
++		launch_spec.bw_kbps_sent = 100000;
+ 
+ 	union
+ 	{
+@@ -1341,8 +1343,16 @@
+ 	tkproto_TakionMessage msg;
+ 	memset(&msg, 0, sizeof(msg));
+ 	msg.type = tkproto_TakionMessage_PayloadType_STREAMINFOACK;
+-
+-	uint8_t buf[3];
++	const ChiakiConnectVideoProfile *profile = &stream_connection->session->connect_info.video_profile;
++	if(profile->bitrate > 100000)
++	{
++		const uint32_t cap = profile->max_fps <= 30 ? 120000 : 250000;
++		msg.has_stream_info_ack_payload = true;
++		msg.stream_info_ack_payload.has_bandwidth = true;
++		msg.stream_info_ack_payload.bandwidth = profile->bitrate < cap ? profile->bitrate : cap;
++	}
++
++	uint8_t buf[16];
+ 	size_t buf_size;
+ 
+ 	pb_ostream_t stream = pb_ostream_from_buffer(buf, sizeof(buf));
+--- a/lib/protobuf/takion.proto
++++ b/lib/protobuf/takion.proto
+@@ -70,6 +70,11 @@
+     optional MicConnectionPayload mic_connection_payload = 30;
+     optional TakionProtocolRequestPayload takion_protocol_request = 31;
+     optional TakionProtocolRequestAckPayload takion_protocol_request_ack = 32;
++    optional StreamInfoAckPayload stream_info_ack_payload = 35;
++}
++
++message StreamInfoAckPayload {
++    optional uint32 bandwidth = 1;
+ }
+ 
+ message EventCode {

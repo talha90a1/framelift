@@ -40,7 +40,6 @@ struct ConnectionProfilesTests {
         current.codec = .h264
         let wired = ConnectionProfile.ethernet.defaults(preserving: current)
         #expect(wired.streamFPS == 60 && !wired.fullscreen && wired.targetDisplayID == 42)
-        #expect(!wired.keepStaticOverlays && !wired.blendFallback)
         #expect(wired.codec == .hevc)
     }
 

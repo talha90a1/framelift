@@ -1,8 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Loopback lifecycle test for the FrameliftCore bridge, meant to run under ASan/UBSan and TSan
-// (Tests/core_sanitize.sh). No PS5 is contacted: sessions target 127.0.0.1, where the session
-// request is refused, so this exercises start -> chiaki threads -> quit event -> stop/join while
-// other threads hammer the session API, plus log forwarding and diagnostics.
 #include "FrameliftBridge.h"
 #include <pthread.h>
 #include <stdatomic.h>
@@ -65,7 +61,7 @@ int main(int argc, char **argv) {
         atomic_store(&g_hammer, true);
         pthread_t threads[3];
         for (int k = 0; k < 3; ++k) pthread_create(&threads[k], NULL, hammer, s);
-        usleep(i % 3 == 0 ? 1000 : 300000); // some cycles stop before chiaki reports the quit
+        usleep(i % 3 == 0 ? 1000 : 300000);
         atomic_store(&g_hammer, false);
         for (int k = 0; k < 3; ++k) pthread_join(threads[k], NULL);
         VRDiagnostics d = vr_session_diagnostics(s);

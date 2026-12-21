@@ -60,20 +60,17 @@ enum TriggerEffectMapper {
         UInt32(p[o]) | UInt32(p[o + 1]) << 8 | UInt32(p[o + 2]) << 16 | UInt32(p[o + 3]) << 24
     }
 
-    /// Level of one zone: its 3-bit value + 1 out of 8 when the zone is active, else 0.
     private static func zoneLevel(zones: UInt16, packed: UInt32, zone: Int) -> Float {
         guard zones & (1 << zone) != 0 else { return 0 }
         return Float((packed >> (3 * UInt32(zone))) & 7 + 1) / 8
     }
 
-    /// Lowest and highest set zone bit (0...9).
     private static func zoneSpan(_ zones: UInt16) -> (Int, Int)? {
         let z = zones & 0x3FF
         guard z != 0 else { return nil }
         return (z.trailingZeroBitCount, 15 - z.leadingZeroBitCount)
     }
 
-    /// Writes 10 positional values into GC's imported C tuple.
     private static func fill<T>(_ tuple: inout T, _ value: (Int) -> Float) {
         withUnsafeMutableBytes(of: &tuple) { raw in
             let floats = raw.bindMemory(to: Float.self)

@@ -13,7 +13,6 @@ final class VideoDecoder {
     private let onNeedKeyframe: () -> Void
     private let onFirstFrame: () -> Void
 
-    // MARK: Decode-side state (decodeLock)
     private let decodeLock = NSLock()
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
@@ -24,21 +23,16 @@ final class VideoDecoder {
     private var pixelFormat: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
     private var waitingForIDR = true
     private var frameIndex: Int64 = 0
-    /// Transport loss seen but not yet attached to a queued frame (config-only or dropped unit): the next
-    /// queued frame carries the discontinuity.
     private var lossDiscontinuityPending = false
 
-    // MARK: Shared state (stateLock): touched by the output handler
     private let stateLock = NSLock()
     private var epoch: UInt64 = 0
     private var recoveryRequested = false
     private var pendingDiscontinuity = true
     private var sequence: UInt64 = 0
     private var lastKeyframeRequest: UInt64 = 0
-    /// Read the next delivered frame's colour tags (set per format change).
     private var colourPending = true
     private var colourTags = ColourTags.untagged
-    /// Frames delivered; every 15th publishes decode time and source rate.
     private var decodedCount: UInt64 = 0
     private var decodeMs = Ring(capacity: 1024)
     private var arrivals = Ring(capacity: 64)
@@ -56,9 +50,6 @@ final class VideoDecoder {
         }
     }
 
-    // MARK: Public API
-
-    /// Any thread; serialised internally. Returns as soon as the frame is queued in VideoToolbox.
     func decode(_ unit: EncodedVideoUnit) {
         decodeLock.lock()
         let wantKeyframe = decodeLocked(unit)
@@ -66,16 +57,12 @@ final class VideoDecoder {
         if wantKeyframe { onNeedKeyframe() }
     }
 
-    /// Completes a finite offline replay before its caller reads the decoded frames.
     func drain() {
         decodeLock.withLock {
             if let session { VTDecompressionSessionWaitForAsynchronousFrames(session) }
         }
     }
 
-    // MARK: Decode path
-
-    /// Returns true when the caller should invoke onNeedKeyframe (outside the lock).
     private func decodeLocked(_ unit: EncodedVideoUnit) -> Bool {
         let unitIsHEVC = unit.codec != .h264
         if unitIsHEVC != hevc {
@@ -122,9 +109,8 @@ final class VideoDecoder {
         recoveryRequested = false
         stateLock.unlock()
         if handlerError {
-            if let session { VTDecompressionSessionWaitForAsynchronousFrames(session) }  // flush
+            if let session { VTDecompressionSessionWaitForAsynchronousFrames(session) }
             beginRecoveryLocked()
-            // A unit that is itself an IDR already recovers; don't ask the console for another.
             if !hasIDR { wantKeyframe = requestKeyframeIfAllowed() }
         }
 
@@ -132,7 +118,7 @@ final class VideoDecoder {
             parametersChanged = false
         }
 
-        guard hasVCL else { return wantKeyframe }  // config-only unit
+        guard hasVCL else { return wantKeyframe }
 
         guard format != nil else { return requestKeyframeIfAllowed() || wantKeyframe }
         if waitingForIDR {
@@ -153,12 +139,10 @@ final class VideoDecoder {
         case .failed:
             return requestKeyframeIfAllowed() || wantKeyframe
         case .recoveryPending:
-            // An error callback landed after the check above: redo this unit through the recovery path.
             return decodeLocked(unit) || wantKeyframe
         }
     }
 
-    /// Flushes in-flight output (epoch bump), waits for IDR, flags the next delivered frame.
     private func beginRecoveryLocked() {
         waitingForIDR = true
         stateLock.lock()
@@ -182,20 +166,18 @@ final class VideoDecoder {
         return true
     }
 
-    /// Returns false while the parameter-set collection is still incomplete.
     private func rebuildFormatLocked() -> Bool {
         let order = VideoAnnexB.parameterSetTypes(hevc: hevc)
         let sets = order.compactMap { parameterSets[$0] }
         guard sets.count == order.count else { return false }
         guard let fmt = VideoAnnexB.makeFormatDescription(parameterSets: sets, hevc: hevc) else {
-            return true  // unusable set: keep the old format, wait for the next config
+            return true
         }
         if let format, CMFormatDescriptionEqual(format, otherFormatDescription: fmt) { return true }
 
         let newDims = CMVideoFormatDescriptionGetDimensions(fmt)
         let depth = VideoAnnexB.lumaBitDepth(sps: sets[hevc ? 1 : 0], hevc: hevc)
         let tenBit = depth.map { $0 > 8 } ?? false
-        // CoreMedia parses video_full_range_flag from the SPS VUI into this extension (absent = video range).
         let fullRange = (CMFormatDescriptionGetExtension(fmt, extensionKey: kCMFormatDescriptionExtension_FullRangeVideo) as? Bool) ?? false
         let newPixelFormat =
             switch (tenBit, fullRange) {
@@ -297,8 +279,6 @@ final class VideoDecoder {
         else { return .failed }
 
         let ticket = FrameTicket(arrival: arrival, submitted: HostClock.now(), discontinuity: discontinuity)
-        // Read the epoch and the error flag in one critical section, so a frame predicted from a reference
-        // that just failed is never tagged with the post-error epoch.
         stateLock.lock()
         if recoveryRequested { stateLock.unlock(); return .recoveryPending }
         ticket.epoch = epoch
@@ -307,7 +287,7 @@ final class VideoDecoder {
         var infoFlags = VTDecodeInfoFlags()
         // No _EnableTemporalProcessing: frames are emitted in decode order, never held for reordering.
         let status = VTDecompressionSessionDecodeFrame(
-            session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression],  // not ._1xRealTimePlayback: it permits a slower low-power decode mode
+            session, sampleBuffer: sample, flags: [._EnableAsynchronousDecompression],
             infoFlagsOut: &infoFlags
         ) { [weak self] status, flags, imageBuffer, _, _ in
             self?.handleOutput(ticket: ticket, status: status, flags: flags, imageBuffer: imageBuffer)
@@ -315,7 +295,6 @@ final class VideoDecoder {
         guard status == noErr else {
             stateLock.lock(); ticket.done = true; stateLock.unlock()
             if status == kVTInvalidSessionErr {
-                // System invalidated the session (sleep, GPU reset): rebuild on the next IDR.
                 VTDecompressionSessionInvalidate(session)
                 self.session = nil
             } else {
@@ -327,8 +306,6 @@ final class VideoDecoder {
         return .queued
     }
 
-    // MARK: Output (VideoToolbox thread)
-
     private func handleOutput(ticket: FrameTicket, status: OSStatus, flags: VTDecodeInfoFlags, imageBuffer: CVImageBuffer?) {
         let now = HostClock.now()
         stateLock.lock()
@@ -336,7 +313,6 @@ final class VideoDecoder {
         ticket.done = true
 
         if status != noErr {
-            // Discard everything still in flight from this epoch; decode() flushes and waits for an IDR.
             var wantKeyframe = false
             if ticket.epoch == epoch {
                 epoch &+= 1
@@ -349,7 +325,6 @@ final class VideoDecoder {
             return
         }
         guard let pixelBuffer = imageBuffer, !flags.contains(.frameDropped), ticket.epoch == epoch else {
-            // A loss-flagged frame that produced no image: the next delivered frame takes the flag.
             if ticket.discontinuity && ticket.epoch == epoch { pendingDiscontinuity = true }
             stateLock.unlock()
             return
@@ -387,21 +362,17 @@ final class VideoDecoder {
         if seq == 0 { onFirstFrame() }
     }
 
-    // MARK: Helpers
-
     private final class FrameTicket {
         let arrival: UInt64
         let submitted: UInt64
-        /// Transport loss before this unit: flag its output frame (not whichever frame is delivered next).
         let discontinuity: Bool
         var epoch: UInt64 = 0
-        var done = false  // guarded by stateLock
+        var done = false
         init(arrival: UInt64, submitted: UInt64, discontinuity: Bool) {
             self.arrival = arrival; self.submitted = submitted; self.discontinuity = discontinuity
         }
     }
 
-    /// Fixed-size ring of doubles (guarded by stateLock).
     private struct Ring {
         private var values: [Double]
         private var next = 0
@@ -426,7 +397,6 @@ final class VideoDecoder {
             return v[min(v.count - 1, Int((Double(v.count - 1) * p).rounded()))]
         }
 
-        /// Events per second over the stored timestamps (seconds).
         func rate() -> Double {
             let v = recent(count)
             guard v.count >= 2, let first = v.first, let last = v.last, last > first else { return 0 }

@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Bi-planar 4:2:0 (8/10-bit) -> gamma-encoded R'G'B' for the CAMetalLayer drawable; matrix and range
-// come from the stream's tags (ColourPipeline.swift). Letterboxing is done with the viewport.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -14,7 +12,7 @@ struct PresentColour {
     float4 r;        // xyz: weights of (Y', Cb', Cr') for R
     float4 g;
     float4 b;
-    float4 range;    // Y' = y * x + y, C' = c * z + w (y, c: unorm samples)
+    float4 range;
     float4 params;   // x: sharpening; yz: chroma offset (uv); w: source pixels per output pixel
 };
 
@@ -24,7 +22,6 @@ static inline float3 present_yuv_to_rgb(float luma, float2 chroma, constant Pres
     return saturate(float3(dot(k.r.xyz, v), dot(k.g.xyz, v), dot(k.b.xyz, v)));
 }
 
-// One oversized triangle covering the viewport; no vertex buffer.
 vertex PresentVertexOut present_vertex(uint vid [[vertex_id]])
 {
     const float2 p = float2(float((vid << 1) & 2), float(vid & 2));
@@ -54,7 +51,6 @@ static inline float4 present_lanczos_weights(float4 x)
     return select(float4(0), (1 - u) * edge * edge * poly, u < 4);
 }
 
-// Pair taps within each lobe so the hardware's bilinear sampler evaluates both at once.
 static inline void present_minify_axis(float p, float scale, thread float4 &position, thread float4 &weight)
 {
     const float first = floor(p - scale) + 1.0;
@@ -90,8 +86,6 @@ fragment float4 present_downscale_fragment(PresentVertexOut in [[stage_in]],
     return float4(present_yuv_to_rgb(luma, chroma, colour), 1.0);
 }
 
-// Catmull-Rom weights for the taps at -1, 0, +1, +2 around fraction f (sum 1). Polynomial, since a
-// Lanczos window needs sin() per tap.
 static inline float4 present_catmull_rom_weights(float f)
 {
     const float f2 = f * f, f3 = f2 * f;
@@ -107,8 +101,6 @@ static inline float4 present_bspline_weights(float f)
     return float4(g * g * g, 3.0 * f3 - 6.0 * f2 + 4.0, -3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0, f3) / 6.0;
 }
 
-// Upscaler: Catmull-Rom luma held to the nearest 2x2 texels, plus an unsharp mask against a B-spline
-// blur held to the 4x4 range. Chroma is bilinear, at its sited position.
 fragment float4 present_sharp_fragment(PresentVertexOut in [[stage_in]],
                                        texture2d<float> lumaTexture [[texture(0)]],
                                        texture2d<float> chromaTexture [[texture(1)]],
@@ -145,14 +137,12 @@ fragment float4 present_sharp_fragment(PresentVertexOut in [[stage_in]],
     const float4 lo = min(min(r0, r1), min(r2, r3)), hi = max(max(r0, r1), max(r2, r3));
     const float mn4 = min(min(lo.x, lo.y), min(lo.z, lo.w));
     const float mx4 = max(max(hi.x, hi.y), max(hi.z, hi.w));
-    // CAS amplitude: 1 in flat or mid-contrast areas, falling to 0 near clipping / hard edges.
     const float amp = sqrt(saturate(min(mn4, 1.0 - mx4) / max(mx4, 1e-4)));
     const float luma = clamp(held + colour.params.x * amp * (held - blur), mn4, mx4);
 
     return float4(present_yuv_to_rgb(luma, chromaTexture.sample(s, in.uv + colour.params.yz).rg, colour), 1.0);
 }
 
-// MetalFX path: the scaler's RGB output, drawn 1:1 into the letterboxed viewport.
 fragment float4 copy_fragment(PresentVertexOut in [[stage_in]],
                               texture2d<float> rgb [[texture(0)]])
 {
@@ -160,8 +150,6 @@ fragment float4 copy_fragment(PresentVertexOut in [[stage_in]],
     return float4(rgb.sample(s, in.uv).rgb, 1.0);
 }
 
-// FPS HUD, drawn in the same pass (viewport = HUD rectangle, same full-screen triangle), so
-// no extra layer sits above the CAMetalLayer. Text texture: r = glyph coverage, g = red.
 fragment float4 hud_fragment(PresentVertexOut in [[stage_in]],
                              texture2d<float> text [[texture(0)]])
 {

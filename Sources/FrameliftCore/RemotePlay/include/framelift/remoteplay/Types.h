@@ -14,7 +14,7 @@ using HostTime = std::int64_t; // Local steady-clock, 100 ns. NEVER PS5 render t
 using Generation = std::uint64_t;
 HostTime monotonic100ns() noexcept;
 
-enum class Codec : std::uint8_t { H264, H265, H265Hdr };
+enum class Codec : std::uint8_t { H264, H265 };
 enum class SessionState : std::uint8_t { Idle, Connecting, WaitingFirstFrame, Streaming, LoginPinRequired, Failed, Stopping };
 enum class SampleKind : std::uint8_t { CodecConfig, AccessUnit };
 struct VideoProfile {
@@ -24,10 +24,8 @@ struct VideoProfile {
 };
 using AccountId = std::array<std::uint8_t, 8>;
 std::optional<std::uint32_t> parsePairingPin(std::string_view);
-bool validHost(std::string_view) noexcept; // IPv4 or DNS hostname; no URL/userinfo/path/port.
+bool validHost(std::string_view) noexcept;
 
-// 64 is the required FFmpeg input padding at the audited API. Consumers using
-// another ABI must static_assert against AV_INPUT_BUFFER_PADDING_SIZE.
 class PaddedBytes {
 public:
     static constexpr std::size_t Padding = 64;
@@ -46,7 +44,6 @@ struct VideoSample {
     SampleKind kind = SampleKind::AccessUnit;
     Codec codec = Codec::H264;
     PaddedBytes payload;
-    // Present only when supplied by the metadata extension, never invented.
     std::optional<std::uint16_t> wireFrameIndex;
     std::uint32_t width = 0, height = 0;
     std::int32_t framesLost = 0;
@@ -57,13 +54,12 @@ struct VideoSample {
 struct NalInfo {
     bool valid = false, hasPicture = false, hasConfig = false, idr = false;
 };
-// Annex-B only. H.265 CRA is intentionally NOT considered a clean IDR.
 NalInfo inspectAnnexB(std::span<const std::uint8_t>, Codec) noexcept;
 
 struct PcmBlock {
     Generation generation = 0;
     std::uint32_t channels = 0, rate = 0;
-    std::uint64_t firstSample = 0; // Per channel, not interleaved element count.
+    std::uint64_t firstSample = 0;
     HostTime arrival100ns = 0;
     bool discontinuity = false;
     std::vector<std::int16_t> samples;
@@ -76,7 +72,7 @@ struct ControllerFeedback {
     uint8_t hapticIntensity=1,triggerIntensity=1;
     uint8_t left=0,right=0;
     std::array<uint8_t,11> leftTrigger{},rightTrigger{};
-    std::vector<int16_t> haptics; // Stereo PCM 3kHz; hard cap 600 samples (100ms).
+    std::vector<int16_t> haptics;
     void merge(ControllerFeedback next){
         if(next.rumble){rumble=true;left=next.left;right=next.right;}
         if(next.triggers){triggers=true;leftTrigger=next.leftTrigger;rightTrigger=next.rightTrigger;}
@@ -89,8 +85,7 @@ struct ControllerFeedback {
     }
 };
 struct ControllerState {
-    bool inputActive=false; // Distinguishes a released button/touch from focus/device loss.
-    // Semantic buttons; translated explicitly to Chiaki in the native bridge.
+    bool inputActive=false;
     enum Button : std::uint32_t { Cross=1u<<0, Circle=1u<<1, Square=1u<<2, Triangle=1u<<3,
         Left=1u<<4, Right=1u<<5, Up=1u<<6, Down=1u<<7, L1=1u<<8, R1=1u<<9,
         L3=1u<<10, R3=1u<<11, Options=1u<<12, Share=1u<<13, Touchpad=1u<<14, PS=1u<<15 };
@@ -99,11 +94,10 @@ struct ControllerState {
     std::uint8_t l2=0, r2=0;
     struct Touch {int8_t id=-1;uint16_t x=0,y=0;bool operator==(const Touch&)const=default;};
     std::array<Touch,2> touches{};
-    // SDL coordinate frame: angular velocity rad/s, acceleration in g.
     std::array<float,3> gyro{},accel{0,1,0};
     uint64_t motionTimestampUs=0;bool motionValid=false;
     struct MotionSample {std::array<float,3> gyro{},accel{0,1,0};uint64_t timestampUs=0;bool operator==(const MotionSample&)const=default;};
     std::array<MotionSample,16> motionSamples{};uint8_t motionSampleCount=0;
     bool operator==(const ControllerState&) const = default;
 };
-} // namespace framelift::remoteplay
+}

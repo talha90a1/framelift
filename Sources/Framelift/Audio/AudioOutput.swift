@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Low-latency playback of the PS5's PCM (interleaved S16, 48 kHz stereo, 10 ms chunks) through an
-// SPSC ring and an AVAudioSourceNode on the default output device.
-// Playback follows measured video delay, with gradual resampling for clock drift.
-// AVAudioEngine binds to the default device when built, so device changes rebuild the engine.
 import AVFoundation
 import CoreAudio
 import Foundation
 import Synchronization
 
 final class AudioOutput: @unchecked Sendable {
-    // MARK: Tunables
-
     static let maxMs: Double = 100
-    /// Requested hardware IO buffer (frames at the device rate). Smaller = lower latency, more CPU wakeups.
     static let ioBufferFrames: UInt32 = 256
 
-    // MARK: State
-
-    private let ring = AudioRing(capacityFrames: 1 << 15) // ~680 ms @ 48 kHz, stereo float
+    private let ring = AudioRing(capacityFrames: 1 << 15)
     private let queue = DispatchQueue(label: "framelift.audio.engine", qos: .userInteractive)
     private let wantRunning = Atomic<Bool>(false)
     private let restartGeneration = Atomic<UInt64>(0)
@@ -27,7 +18,6 @@ final class AudioOutput: @unchecked Sendable {
     private var outputLatencyMs: Double = 0
     private var lastUnderruns = 0
 
-    // Owned by `queue`.
     private var engine: AVAudioEngine?
     private var sourceNode: AVAudioSourceNode?
     private var configObserver: NSObjectProtocol?
@@ -64,7 +54,6 @@ final class AudioOutput: @unchecked Sendable {
         ring.noteEnqueue()
         let current = ring.sampleRate.load(ordering: .relaxed)
         if chunk.sampleRate != current {
-            // Stream format changed: rebuild the graph at the new rate; audio until then is discarded.
             if ring.pendingRate.exchange(chunk.sampleRate, ordering: .relaxed) != chunk.sampleRate {
                 queue.async {
                     let rate = self.ring.pendingRate.load(ordering: .relaxed)
@@ -123,8 +112,6 @@ final class AudioOutput: @unchecked Sendable {
                       state.1, ring.deliveryIsRecovering() ? 1 : 0)
     }
 
-    // MARK: Engine lifecycle (on `queue`)
-
     private func buildAndStartLocked() {
         teardownLocked(removeDeviceListener: false)
         guard wantRunning.load(ordering: .relaxed) else { return }
@@ -157,9 +144,8 @@ final class AudioOutput: @unchecked Sendable {
             self?.scheduleRestart(reason: "configuration change")
         }
 
-        ring.flushForStart() // consumer is not running: safe to move the read index
+        ring.flushForStart()
         engine.prepare()
-        // Kept even if start fails, so the next teardown stops and detaches it.
         self.engine = engine
         self.sourceNode = node
         do {
@@ -190,7 +176,6 @@ final class AudioOutput: @unchecked Sendable {
         }
     }
 
-    /// Coalesces bursts of device / configuration notifications into one rebuild.
     private func scheduleRestart(reason: String, delay: Double = 0.1) {
         let generation = restartGeneration.add(1, ordering: .relaxed).newValue
         queue.asyncAfter(deadline: .now() + delay) {
@@ -220,17 +205,11 @@ final class AudioOutput: @unchecked Sendable {
     private static func requestIOBuffer(_ output: AVAudioOutputNode, frames: UInt32) {
         guard let unit = output.audioUnit else { return }
         var size = frames
-        // Best effort: the HAL clamps to the device's allowed range.
         AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
                              &size, UInt32(MemoryLayout<UInt32>.size))
     }
 }
 
-// MARK: - Single-producer / single-consumer ring
-
-/// Interleaved stereo Float32 ring. Producer = `enqueue` caller, consumer = the render thread.
-/// Indices are monotonically increasing frame counters; only the consumer moves `readIndex`
-/// (including drops), only the producer moves `writeIndex`. No locks, no allocation on either side.
 final class AudioRing: @unchecked Sendable {
     let capacity: Int
     private let mask: Int
@@ -309,7 +288,6 @@ final class AudioRing: @unchecked Sendable {
 
     deinit { storage.deallocate() }
 
-    /// Producer side.
     func write(interleavedS16 src: UnsafeBufferPointer<Int16>, channels: Int) {
         let frames = src.count / channels
         guard frames > 0 else { return }
@@ -331,7 +309,6 @@ final class AudioRing: @unchecked Sendable {
         writeIndex.store(w + UInt64(frames), ordering: .releasing)
     }
 
-    /// Called while no render callback can run (engine stopped). Drops everything buffered.
     func flushForStart() {
         let w = writeIndex.load(ordering: .acquiring)
         readIndex.store(w, ordering: .releasing)
@@ -342,7 +319,6 @@ final class AudioRing: @unchecked Sendable {
         fadeRemaining = 64
     }
 
-    /// Consumer side (real-time thread).
     func render(into abl: UnsafeMutableAudioBufferListPointer, frames: Int,
                 isSilence: UnsafeMutablePointer<ObjCBool>,
                 prefill: Int, target: Int, maxFrames: Int,
@@ -365,7 +341,7 @@ final class AudioRing: @unchecked Sendable {
             if available >= prefill {
                 priming = false
                 fadeRemaining = 64
-                if available > target { // start right at the target latency
+                if available > target {
                     let drop = available - target
                     r &+= UInt64(drop)
                     available = target

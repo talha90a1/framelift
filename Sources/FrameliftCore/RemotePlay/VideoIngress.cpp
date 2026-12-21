@@ -18,7 +18,6 @@ void VideoIngress::begin(Generation g) {
 }
 void VideoIngress::recoverLocked() {
     stats_.dropped+=queue_.size();queue_.clear();payloadBytes_=0;
-    // Only one epoch increment per recovery episode; repeated P frames do not reset forever.
     if(!waiting_){++stats_.epoch;++stats_.recoveries;}
     waiting_=true;pendingIdr_=true;updateStatsLocked();
 }
@@ -29,8 +28,6 @@ void VideoIngress::updateStatsLocked() {
     stats_.highWaterBytes=std::max(stats_.highWaterBytes,stats_.bytes);
 }
 bool VideoIngress::expiredLocked(HostTime now) const {
-    // `now` is the caller's clock sample from before it took the lock. A frame that was
-    // stamped and queued in between carries a later stamp: it is new, not expired.
     return !queue_.empty() && now>queue_.front().sample.arrival100ns &&
         now-queue_.front().sample.arrival100ns>limits_.maxAge100ns;
 }
@@ -62,8 +59,6 @@ PushStatus VideoIngress::push(VideoSample sample,HostTime now) {
         if(!seq.accepted){++stats_.rejected;return PushStatus::Malformed;}
         if(seq.gap&&!sample.referencesValidated)recoverLocked();
     }
-    // Framelift: chiaki only passes frames whose references are intact, so loss flags are not a reason to drop
-    // until IDR; the app's decoder requests an IDR only on a real decode error.
     if(now-sample.arrival100ns>limits_.maxAge100ns){++stats_.dropped;recoverLocked();return PushStatus::WaitingForIdr;}
     if(!config_ || sample.codec!=config_->codec || sample.width!=config_->width || sample.height!=config_->height){
         ++stats_.dropped;recoverLocked();return PushStatus::WaitingForIdr;
@@ -124,4 +119,4 @@ std::optional<PcmBlock> AudioIngress::tryPop(){
 }
 void AudioIngress::close(){std::lock_guard lock(mutex_);closed_=true;queue_.clear();frames_=0;stats_.bufferedMs=0;}
 AudioQueueStats AudioIngress::stats()const{std::lock_guard lock(mutex_);return stats_;}
-} // namespace framelift::remoteplay
+}

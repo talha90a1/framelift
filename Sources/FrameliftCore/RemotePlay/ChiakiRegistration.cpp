@@ -13,7 +13,7 @@ struct RegistrationWait {
     std::mutex mutex;std::condition_variable cv;bool done=false,success=false;
     std::array<char,16> registrationKey{};std::array<std::uint8_t,16> sessionKey{};
     std::array<std::uint8_t,6> mac{};std::array<char,32> nickname{};
-    std::string detail; // Framelift: whitelisted rejection lines only
+    std::string detail;
     ~RegistrationWait(){
         auto wipe=[](void* p,std::size_t n){auto* b=static_cast<volatile unsigned char*>(p);while(n--)*b++=0;};
         wipe(registrationKey.data(),registrationKey.size());wipe(sessionKey.data(),sessionKey.size());
@@ -33,8 +33,6 @@ struct RegistrationWait {
             s.done=true;s.cv.notify_all();
         }catch(...){/* Allocation-free callback; owner still has timeout/cancel. */}
     }
-    // Framelift: registration responses can carry credentials, so only these fixed upstream
-    // messages (status code, Sony's reason, refused search) are kept. Everything else is dropped.
     static void log(ChiakiLogLevel,const char* message,void* user)noexcept{
         if(!message||!user)return;
         const std::string_view m=message;
@@ -78,4 +76,4 @@ PairResult pairLocalPs5(std::string host,const AccountId& account,std::string_vi
     out.nickname.assign(wait.nickname.data(),static_cast<std::size_t>(length));
     out.result={true,0,"registration_completed"};return out;
 }
-} // namespace framelift::remoteplay
+}

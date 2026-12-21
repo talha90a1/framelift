@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// App-wide state for the UI: persisted stream settings, discovery results, displays, connect/wake flow.
 import AppKit
 import Combine
 import UniformTypeIdentifiers
@@ -19,7 +18,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var discovered: [DiscoveredConsole] = []
     @Published private(set) var isDiscovering = false
     @Published private(set) var displays: [DisplayInfo] = []
-    /// Wake / wait-for-boot progress shown in the console list.
     @Published private(set) var busyMessage: String?
     @Published var errorAlert: StreamCoordinator.EndAlert?
     @Published private(set) var profileSelection: ConnectionProfile
@@ -53,7 +51,6 @@ final class AppModel: ObservableObject {
             if let alert { self?.errorAlert = alert }
             self?.refreshConnectionProfile()
         }
-        // Menu commands read coordinator state through this model.
         coordinatorChanges = coordinator.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         refreshDisplays()
         screenObserver = NotificationCenter.default.addObserver(
@@ -69,7 +66,6 @@ final class AppModel: ObservableObject {
         updates.start()
     }
 
-    /// Cmd+Q while streaming: stop the session cleanly (so the PS5 sees a disconnect) before exiting.
     func appShouldTerminate() -> NSApplication.TerminateReply {
         guard coordinator.isActive else { return .terminateNow }
         var replied = false
@@ -88,7 +84,6 @@ final class AppModel: ObservableObject {
         input.stop()
     }
 
-    /// ~/Library/Logs/Framelift in Finder (per-stream traces from Diagnostics).
     func revealLogs() {
         let logs = LogFolders.root
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
@@ -105,7 +100,6 @@ final class AppModel: ObservableObject {
         NSWorkspace.shared.open(folder)
     }
 
-    /// Save panel, then a redacted zip built off the main thread; revealed in Finder when done.
     func exportLogs() {
         let exporter = LogExporter(
             systemReport: SystemReport.make(settings: settings, controller: input.controllerName, controllerFeedback: input.feedbackSummary),
@@ -203,7 +197,7 @@ final class AppModel: ObservableObject {
         saved.lastSettings = settings
         consoles.update(saved)
         let account = psn
-        coordinator.start(.console(saved, credentials), settings: effectiveSettings) {
+        coordinator.start(saved, credentials: credentials, settings: effectiveSettings) {
             InternetConnection(accessToken: try await account.accessToken(for: credentials.accountID), deviceID: uid)
         }
     }
@@ -221,13 +215,10 @@ final class AppModel: ObservableObject {
         return bytes
     }
 
-    /// Name of the display the stream will use, for the console list footer.
     var targetDisplayLabel: String {
         if let id = effectiveSettings.targetDisplayID, let display = displays.first(where: { $0.id == id }) { return display.label }
         return "Same display as this window"
     }
-
-    // MARK: Discovery
 
     func discover() async {
         guard !isDiscovering else { return }
@@ -238,7 +229,6 @@ final class AppModel: ObservableObject {
         refreshConnectionProfile()
     }
 
-    /// The PS5's DHCP address can change; follow it when the console's id matches a paired one.
     private func adoptDiscoveredAddresses() {
         for console in consoles.consoles {
             guard let found = match(console), found.address != console.host else { continue }
@@ -258,8 +248,6 @@ final class AppModel: ObservableObject {
             found.isPS5 && !consoles.consoles.contains { match($0)?.id == found.id }
         }
     }
-
-    // MARK: Wake / connect
 
     func cancelPendingConnection() { busyGeneration += 1; busyMessage = nil }
 
@@ -327,10 +315,9 @@ final class AppModel: ObservableObject {
         remembered.lastSettings = settings
         consoles.update(remembered)
         let stream = effectiveSettings
-        coordinator.start(.console(remembered, credentials), settings: stream)
+        coordinator.start(remembered, credentials: credentials, settings: stream)
     }
 
-    /// Settings with a stale target display (TV unplugged) mapped to "this window's display".
     var effectiveSettings: StreamSettings {
         var result = settings
         result.targetDisplayID = SettingsStore.resolvedDisplayID(settings.targetDisplayID, available: displays.map(\.id))

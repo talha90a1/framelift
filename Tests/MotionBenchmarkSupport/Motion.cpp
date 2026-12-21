@@ -8,8 +8,7 @@
 
 namespace veyra::portable {
 namespace {
-
-constexpr int kBlock = 8;  // block size at every search level
+constexpr int kBlock = 8;
 
 struct IV { int x = 0, y = 0; };
 
@@ -17,8 +16,6 @@ inline int iabs(int v) { return v < 0 ? -v : v; }
 
 int median3(int a, int b, int c) { return std::max(std::min(a, b), std::min(std::max(a, b), c)); }
 
-// Sum of absolute differences of the 8x8 block at (x0, y0) in a against b displaced by (dx, dy).
-// The fast path runs when nothing is read outside either picture.
 int sad(const Gray& a, const Gray& b, int x0, int y0, int dx, int dy) {
     const int bw = std::min(kBlock, a.width - x0), bh = std::min(kBlock, a.height - y0);
     if (bw <= 0 || bh <= 0) return 0;
@@ -34,7 +31,6 @@ int sad(const Gray& a, const Gray& b, int x0, int y0, int dx, int dy) {
         for (int y = 0; y < bh; ++y)
             for (int x = 0; x < bw; ++x) sum += iabs(int(a.at(x0 + x, y0 + y)) - int(b.clamped(bx + x, by + y)));
     }
-    // Partial edge blocks are scaled to a full block so their costs compare with the rest.
     if (bw * bh != kBlock * kBlock) sum = sum * (kBlock * kBlock) / (bw * bh);
     return sum;
 }
@@ -42,8 +38,8 @@ int sad(const Gray& a, const Gray& b, int x0, int y0, int dx, int dy) {
 struct Grid {
     int bx = 0, by = 0;
     std::vector<IV> v;
-    std::vector<int> cost;  // raw SAD of the chosen vector
-    std::vector<int> zero;  // raw SAD without motion
+    std::vector<int> cost;
+    std::vector<int> zero;
     IV get(int i, int j) const {
         i = std::clamp(i, 0, bx - 1);
         j = std::clamp(j, 0, by - 1);
@@ -51,7 +47,7 @@ struct Grid {
     }
 };
 
-}  // namespace
+}
 
 void MotionField::sample(float x, float y, float& outX, float& outY) const {
     outX = outY = 0;
@@ -91,7 +87,7 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
     const bool usePrevious = previous && !previous->empty() && previous->width == a.levels[0].width && previous->height == a.levels[0].height;
 
     Grid parent;
-    std::vector<float> subX, subY;  // sub-pixel offsets at the finest level
+    std::vector<float> subX, subY;
     for (int level = coarsest; level >= finest; --level) {
         const Gray& A = a.levels[level];
         const Gray& B = b.levels[level];
@@ -104,16 +100,12 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
         g.zero.assign(g.v.size(), 0);
         const bool last = level == finest;
         if (last) { subX.assign(g.v.size(), 0.f); subY.assign(g.v.size(), 0.f); }
-        // Search positions stay within the picture plus the search range, so a wild predictor can't
-        // send the search far outside the frame.
         const int limX = A.width / 2 + range * 2, limY = A.height / 2 + range * 2;
 
         for (int j = 0; j < g.by; ++j) {
             for (int i = 0; i < g.bx; ++i) {
                 const int x0 = i * kBlock, y0 = j * kBlock;
                 const size_t idx = size_t(j) * size_t(g.bx) + size_t(i);
-                // Smoothness reference: median of the left, upper and upper-right blocks (already done)
-                // and, below the coarsest level, the parent.
                 IV left = i > 0 ? g.v[idx - 1] : IV{}, up = j > 0 ? g.v[idx - size_t(g.bx)] : IV{};
                 IV upRight = (j > 0 && i + 1 < g.bx) ? g.v[idx - size_t(g.bx) + 1] : up;
                 IV par{};
@@ -153,7 +145,6 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
                     consider(left);
                     consider(up);
                 }
-                // +-1 refinement, repeated while it improves (at most 3 steps).
                 for (int step = 0; step < 3; ++step) {
                     const IV centre = best;
                     for (int dy = -1; dy <= 1; ++dy)
@@ -165,7 +156,6 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
                 g.cost[idx] = bestRaw;
                 if (last) g.zero[idx] = sad(A, B, x0, y0, 0, 0);
                 if (last) {
-                    // Parabola through the raw costs left/right and above/below the best position.
                     auto fit = [&](int cm, int c0, int cp) {
                         const int den = cm - 2 * c0 + cp;
                         if (den <= 0) return 0.0f;
@@ -178,7 +168,6 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
         }
         if (!last) { parent = std::move(g); continue; }
 
-        // Finest level: vectors to full-size pixels, 3x3 median, costs per pixel.
         out.blocksX = g.bx;
         out.blocksY = g.by;
         out.blockSize = kBlock << level;
@@ -208,9 +197,6 @@ MotionField MotionEstimator::estimate(const Pyramid& a, const Pyramid& b, const 
                 out.cost[idx] = float(g.cost[idx]) / float(kBlock * kBlock);
             }
         }
-        // Scene cut: most blocks changed (zero-motion error above the floor) and motion explains little
-        // of the change (the matched error stays above sceneCutRatio of it). A pan or a moving object is
-        // explained; a new scene, a flash or a fade to another picture is not.
         double sum = 0;
         size_t unexplained = 0;
         for (size_t k = 0; k < n; ++k) {

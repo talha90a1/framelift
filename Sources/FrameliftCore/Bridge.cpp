@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// C ABI (FrameliftBridge.h) over ChiakiBackend + SessionInbox + VideoIngress.
-// Uses chiaki-ng's AGPL-3.0-only + OpenSSL-exception APIs; retain both licenses.
-// One owner thread handles protocol, input and audio. Video callbacks use a separate worker
-// draining the same bounded inbox, so decoding or recording cannot block the owner.
-// Credentials live in PairingCredentials (wiped on destruction) and are never logged.
+// Uses chiaki-ng’s AGPL-3.0-only and OpenSSL-exception APIs. Retain both licenses.
 #include "FrameliftBridge.h"
 #include "ControllerOutbox.h"
 #include "LogRedaction.h"
@@ -35,12 +31,10 @@ enum : int32_t {
     kErrInternal = -2002,
     kErrNoSession = -2003,
 };
-// A Chiaki QUIT is reported by the backend as token.failed(2000 + reason).
 constexpr int kQuitBase = 2000;
-constexpr int kQuitReasonMax = 13; // CHIAKI_QUIT_REASON_PSN_REGIST_FAILED
-// Backstop only: media, events and feedback all wake the owner immediately.
+constexpr int kQuitReasonMax = 13;
 constexpr auto kIdleWait = std::chrono::milliseconds(1);
-constexpr HostTime kStatsInterval100ns = 1000000; // 100 ms
+constexpr HostTime kStatsInterval100ns = 1000000;
 
 void wipe(void* ptr, std::size_t n) noexcept {
     auto* p = static_cast<volatile unsigned char*>(ptr);
@@ -81,8 +75,8 @@ ControllerState toCore(const VRControllerState& in) {
 Codec toCore(VRCodec codec) {
     switch (codec) {
     case VR_CODEC_H264: return Codec::H264;
-    case VR_CODEC_H265: return Codec::H265;
-    case VR_CODEC_H265_HDR: return Codec::H265Hdr;
+    case VR_CODEC_H265:
+    case VR_CODEC_H265_HDR: return Codec::H265; // Legacy value 2 also requests SDR.
     }
     return Codec::H264;
 }
@@ -92,7 +86,6 @@ int32_t errorFrom(const BackendResult& r) noexcept {
     return r.code != 0 ? r.code : kErrInternal;
 }
 
-// Fixed-size latency window: one writer; other threads sort a copy.
 class LatencyWindow {
 public:
     void add(double ms) noexcept {
@@ -100,7 +93,6 @@ public:
         next_ = (next_ + 1) % samples_.size();
         count_ = std::min(count_ + 1, samples_.size());
     }
-    // {p50, p99, max}
     std::array<double, 3> summary() const {
         if (!count_) return {0, 0, 0};
         std::vector<double> sorted(samples_.begin(), samples_.begin() + static_cast<std::ptrdiff_t>(count_));
@@ -116,8 +108,6 @@ private:
 
 double ms100ns(HostTime from, HostTime to) noexcept { return to >= from ? double(to - from) / 10000.0 : 0.0; }
 
-// Process-wide chiaki log forwarding (vr_set_log_callback). The mutex is held while calling the
-// app so that after vr_set_log_callback(NULL) returns no call is in flight.
 struct LogSink {
     std::mutex mutex;
     VRLogCallback callback = nullptr;
@@ -130,9 +120,7 @@ LogSink& logSink() {
 }
 void forwardRedacted(int level, const char* line) noexcept {
     try {
-        // One redactor per Chiaki thread: a hexdump's rows come from the thread that logged its
-        // "...:" intro line, and other threads' lines must not end that continuation state.
-        // Runs before the level mask so the state also tracks lines the app does not receive.
+        // Keep hexdump continuation state per thread, even for filtered log levels.
         thread_local framelift::LogRedactor redactor;
         std::string clean;
         const bool keep = line && redactor.redact(line, clean);
@@ -149,13 +137,13 @@ template <std::size_t N> void copyString(char (&out)[N], const std::string& in) 
     std::memcpy(out, in.data(), n);
     out[n] = '\0';
 }
-} // namespace
+}
 
 struct VRSession {
     VRCallbacks callbacks{};
     std::string host;
     VideoProfile profile;
-    PairingCredentials credentials; // moved into the connect request on the owner thread
+    PairingCredentials credentials;
     std::string accessToken;
     std::array<uint8_t, 32> consoleUid{};
     std::unique_ptr<PSNConnection> psn;
@@ -174,17 +162,15 @@ struct VRSession {
     std::array<char, 9> pin{};
     bool idrRequested = false;
     using MicrophoneBlock = std::array<int16_t, VR_MICROPHONE_SAMPLES>;
-    // AVAudioEngine taps can deliver up to 400 ms of audio in one callback.
     std::array<MicrophoneBlock, 64> microphoneBlocks{};
     size_t microphoneCount = 0;
     bool microphoneWanted = false;
     std::optional<std::pair<bool, int32_t>> microphoneRequest;
 
-    // Telemetry published by the owner thread.
     std::mutex statsMutex;
     VRStats stats{};
     VRDiagnostics diagnostics{};
-    bool leaked = false; // backend join failed: memory may still be referenced by Chiaki threads
+    bool leaked = false;
 
     static void wakeHook(void* user) noexcept {
         auto& self = *static_cast<VRSession*>(user);
@@ -211,7 +197,6 @@ struct VRSession {
 };
 
 void VRSession::run() noexcept {
-    // Chiaki's protocol threads receive this QoS through patch 0100 as well.
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     bool started = false;
     try {
@@ -252,7 +237,7 @@ void VRSession::run() noexcept {
         } else {
             startResult = backend.start(request, std::move(token));
         }
-        request.credentials = PairingCredentials{}; // wipe the copy now that chiaki has it
+        request.credentials = PairingCredentials{};
         if (!startResult.ok) {
             inbox.invalidate();
             if (backend.stop().ok) inbox.finishStop();
@@ -320,8 +305,6 @@ void VRSession::run() noexcept {
                     wipe(pin.data(), pin.size());
                     hasPin = false;
                 }
-                // Every waiting state, oldest first: a press and a release that both arrived since
-                // the last read each reach chiaki (which records each change in its button history).
                 controllers.drain(monotonic100ns(), controllerBatch);
                 micRequest = std::exchange(microphoneRequest, std::nullopt);
                 micCount = std::exchange(microphoneCount, 0);
@@ -347,8 +330,6 @@ void VRSession::run() noexcept {
             }
             if (live)
                 for (size_t i = 0; i < micCount; ++i) backend.submitMicrophone(microphoneBatch[i].data());
-            // Only arm the (rate-limited) console IDR request; do not gate the ingress, the decoder
-            // already drops non-IDR units until a clean IDR.
             if (idr) inbox.requestIdr(generation);
 
             while (auto block = inbox.tryAudio()) {
@@ -361,10 +342,8 @@ void VRSession::run() noexcept {
                                     block->rate);
                 ++audioBlocks;
             }
-            // The ingress rate-limits IDR requests (500 ms) while it waits for a clean keyframe.
             if (inbox.takeIdrRequest(monotonic100ns()) && backend.requestIdr().ok) ++idrSent;
 
-            // Feedback (rumble, adaptive triggers, haptics, motion reset).
             auto feedback = backend.takeFeedback();
             if (feedback.hapticIntensityChanged) emitEvent(VR_EVENT_HAPTIC_INTENSITY, feedback.hapticIntensity);
             if (feedback.triggerIntensityChanged) emitEvent(VR_EVENT_TRIGGER_INTENSITY, feedback.triggerIntensity);
@@ -433,7 +412,7 @@ void VRSession::run() noexcept {
                 d.inbox_received_bytes = inboxSnapshot.receivedBytes;
                 d.inbox_frames_lost = inboxSnapshot.framesLost;
                 d.inbox_reference_recoveries = inboxSnapshot.referenceRecoveryEvents;
-                d.received_fps = inboxSnapshot.receivedFps; // inbox window is 1 s (10^7 x 100 ns)
+                d.received_fps = inboxSnapshot.receivedFps;
                 d.video_mbps = inboxSnapshot.videoMbps;
                 d.chiaki_video_callbacks = native.videoCallbacks;
                 d.chiaki_audio_callbacks = native.audioCallbacks;
@@ -454,7 +433,6 @@ void VRSession::run() noexcept {
                 d.metadata_recovered_frames = native.metadataRecoveredFrames;
                 d.chiaki_video_bytes = native.videoBytes;
                 d.server_target_bitrate = native.serverTargetBitrate;
-                d.quality_reports = native.qualityReports;
                 const auto deliveredVideo = [&] {
                     std::lock_guard lock(videoMetricsMutex);
                     return videoMetrics;
@@ -485,6 +463,7 @@ void VRSession::run() noexcept {
                 d.audio_source_channels = native.audioSourceChannels;
                 VRStats next{};
                 next.connected = native.connected;
+                next.display_restricted = native.displayRestricted;
                 next.video_units = deliveredVideo.units;
                 next.audio_blocks = audioBlocks;
                 next.packets_received = native.packetReceived;
@@ -500,7 +479,6 @@ void VRSession::run() noexcept {
             }
         }
 
-        // Required shutdown order: invalidate (stale callbacks rejected), stop+join Chiaki, finishStop.
         inbox.invalidate();
         videoWorker.stop();
         if (psn) { psn->cancel(); psn->disarm(); }
@@ -508,7 +486,6 @@ void VRSession::run() noexcept {
         if (stopped.ok) {
             inbox.finishStop();
         } else {
-            // Chiaki threads may still reference this session; ~ChiakiBackend quarantines itself.
             std::lock_guard lock(mutex);
             leaked = true;
         }
@@ -521,7 +498,6 @@ void VRSession::run() noexcept {
 }
 
 extern "C" {
-
 int32_t vr_init(void) {
     try {
         return errorFrom(initializeChiaki());
@@ -605,7 +581,7 @@ void vr_session_stop(VRSession* session) {
         std::lock_guard lock(session->mutex);
         leaked = session->leaked;
     }
-    if (!leaked) delete session; // else: quarantined, Chiaki threads may still reference it
+    if (!leaked) delete session;
 }
 
 int32_t vr_session_request_idr(VRSession* session) {
@@ -626,8 +602,6 @@ int32_t vr_session_set_controller(VRSession* session, const VRControllerState* s
         auto next = toCore(*state);
         {
             std::lock_guard lock(session->mutex);
-            // Edges queue in order, levels merge into the newest waiting state, and every IMU
-            // sample is kept once so the orientation tracker integrates each of them.
             (void)session->controllers.push(std::move(next), monotonic100ns());
             session->woken = true;
         }
@@ -726,7 +700,7 @@ VRPairResult vr_pair_ps5(const char* host, const uint8_t account_id[8], const ch
         std::memcpy(out.credentials.morning, result.credentials.sessionKey.data(), 16);
         std::memcpy(out.console_mac, result.mac.data(), 6);
         copyString(out.nickname, result.nickname);
-        return out; // result's PairingCredentials wipe themselves
+        return out;
     } catch (...) {
         wipe(&out, sizeof(out));
         out.error = kErrInternal;
@@ -769,4 +743,4 @@ int32_t vr_wakeup(const char* host, const char regist_key[16]) {
     }
 }
 
-} // extern "C"
+}

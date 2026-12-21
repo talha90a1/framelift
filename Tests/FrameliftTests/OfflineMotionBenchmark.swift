@@ -72,7 +72,6 @@ import Testing
                             }
                             result = try #require(generated.frames.first, "Apple interpolation failed: \(generated.error ?? "unknown")")
                         } else {
-                            // Include NV12→BGRA conversion in the CPU path's end-to-end cost.
                             let a = try bgra(frames[i], context: context), b = try bgra(frames[next], context: context)
                             let fields = a.withUnsafeBytes { pa in
                                 b.withUnsafeBytes { pb in
@@ -112,7 +111,6 @@ import Testing
                         rows.append(
                             "\(clipID),\(kind),\(i+first),\(method),\(wall),\(cpu),\(pyramidMs),\(motionMs),\(gpuMs),\(wall > 1000/30 ? 1 : 0),\(cut ? 1 : 0),\(quality.psnr),\(quality.ssim),\(quality.worstTileMAE),\(sourceQuality.psnr),\(ProcessInfo.processInfo.thermalState.rawValue)"
                         )
-                        // A 30 fps input cadence; do not overlap work from different methods.
                         let remaining = 1.0 / 30 - (CACurrentMediaTime() - start)
                         if remaining > 0 { try await Task.sleep(for: .seconds(remaining)) }
                     }

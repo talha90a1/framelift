@@ -18,7 +18,6 @@ xcrun clang -std=c11 -g -O1 -fno-omit-frame-pointer $SAN \
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0:halt_on_error=1}
 export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}
 "$OUT/reorder_queue_test"
-# Exercise the archive the app links as well as the instrumented source above.
 xcrun clang -std=c11 -g -O1 -fno-omit-frame-pointer $SAN \
     -Ibuild/chiaki-dist/include \
     Tests/reorder_queue_test.c build/chiaki-dist/lib/libchiaki.a \

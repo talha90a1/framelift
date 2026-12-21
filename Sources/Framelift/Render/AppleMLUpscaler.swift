@@ -23,7 +23,6 @@ final class AppleMLUpscaler: @unchecked Sendable {
         if let processor { queue.async { processor.endSession() } }
     }
 
-    /// There is one frame in flight and no queue. Presentation can use the original at any time.
     @discardableResult
     func submit(_ source: CVPixelBuffer, completion: @escaping (CVPixelBuffer?) -> Void) -> Bool {
         guard Self.isSupported, CVPixelBufferGetWidth(source) == Self.inputWidth,

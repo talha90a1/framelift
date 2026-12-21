@@ -1,20 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Wires one stream: session -> decoder -> presentation, audio, controller I/O, window, sleep prevention, retry.
 import AppKit
 import AVFoundation
 import Combine
 import CoreAudio
-
-/// What to stream from.
-enum StreamTarget {
-    case console(PairedConsole, ConsoleCredentials)
-
-    var title: String {
-        switch self {
-        case .console(let console, _): console.nickname
-        }
-    }
-}
 
 @MainActor
 final class StreamCoordinator: ObservableObject {
@@ -33,14 +21,12 @@ final class StreamCoordinator: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
 
-    /// Called when the stream fully ends (after teardown). `error` is nil for a user-initiated stop.
     var onEnded: ((EndAlert?) -> Void)?
-    /// Cmd+Shift+O in the stream window, so the app can persist the choice.
     var onOverlayToggled: ((Bool) -> Void)?
 
     let input: InputManager
 
-    private var target: StreamTarget?
+    private var target: (console: PairedConsole, credentials: ConsoleCredentials)?
     private var settings = StreamSettings()
     private var internetProvider: (() async throws -> InternetConnection)?
     private var recorder: StreamRecorder?
@@ -49,13 +35,11 @@ final class StreamCoordinator: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var recordingMessage: String?
     private var traceActive = false
-    /// "Debug logs", sampled when the stream starts: trace files, core INFO lines, latency probes.
     private(set) var debugLogs = false
     private var statsTimer: Timer?
     private let videoBytes = ByteCounter()
     private var lastStatsTime: UInt64 = 0
     private var timingTicks = 0
-    /// Recent seconds with more than 3% packet loss (weak-connection notice, as in chiaki-ng).
     private var lossySeconds: [Bool] = []
     private var lastWeakNotice: UInt64 = 0
     private var window: StreamWindowController?
@@ -68,18 +52,14 @@ final class StreamCoordinator: ObservableObject {
     private var microphoneTask: Task<Void, Never>?
     private var microphoneRequestID: Int32 = 0
     private var activity: NSObjectProtocol?
-    /// Bumped per session instance so late events from a replaced or stopped session are ignored.
     private var generation = 0
     private var retriesLeft = SessionRetryPolicy.maxRetries
     private var retryResetWork: DispatchWorkItem?
     private var connectionTimeout: Task<Void, Never>?
     private var recordingGeneration = 0
-    private var firstFrameTimeout: Task<Void, Never>?
-    private var attemptConnected = false
+    private var streamHealth: StreamHealth?
     private var attemptHasVideo = false
-    /// When the last stream from this Mac ended: a PS5 "in use" soon after most likely means that session.
     private var lastStreamEnd: UInt64?
-    /// A stream that stays up this long earns its automatic retries back.
     private static let stableAfter: TimeInterval = 30
     private static let recentEnd: TimeInterval = 30
 
@@ -90,16 +70,17 @@ final class StreamCoordinator: ObservableObject {
     var isActive: Bool { phase != .idle }
     var hasPendingRecordings: Bool { isRecording || recordingFinishes.wait(timeout: .now()) == .timedOut }
 
-    // MARK: Start / stop
-
-    func start(_ target: StreamTarget, settings: StreamSettings, internetProvider: (() async throws -> InternetConnection)? = nil) {
+    func start(
+        _ console: PairedConsole, credentials: ConsoleCredentials, settings: StreamSettings,
+        internetProvider: (() async throws -> InternetConnection)? = nil
+    ) {
         guard phase == .idle else { return }
-        self.target = target
+        target = (console, credentials)
         self.settings = settings
         self.internetProvider = internetProvider
         debugLogs = DebugLogs.stored()
         retriesLeft = SessionRetryPolicy.maxRetries
-        phase = .connecting("Connecting to \(target.title)…")
+        phase = .connecting("Connecting to \(console.nickname)…")
         let startedAt = Date()
         beginTrace(startedAt: startedAt)
         if VideoRecording.stored() {
@@ -108,7 +89,7 @@ final class StreamCoordinator: ObservableObject {
         }
 
         let window = StreamWindowController(
-            settings: settings, title: target.title, debugTools: debugLogs,
+            settings: settings, title: console.nickname, debugTools: debugLogs,
             loginParent: NSApp.keyWindow ?? NSApp.mainWindow)
         window.delegate = self
         self.window = window
@@ -142,44 +123,36 @@ final class StreamCoordinator: ObservableObject {
         Diagnostics.shared.enabled = false
     }
 
-    /// Folder of the current (or last) trace.
     var traceDirectory: URL? { Diagnostics.shared.directory }
 
-    /// User-initiated leave (Esc, Cmd+Shift+Q, menu, window close). No alert, no retry.
     func stop(completion: (() -> Void)? = nil) {
         teardown(alert: nil, completion: completion)
     }
 
-    /// Live-applicable settings (scene-cut fallback, overlay, static-overlay guard, blend fallback).
-    /// Keep-warm applies on the next stream; resolution/fps/codec/bitrate are negotiated with the PS5
-    /// at session start and apply on the next connect.
     func applyLive(_ newSettings: StreamSettings) {
         guard isActive else { return }
         settings.sceneCutFallback = newSettings.sceneCutFallback
         settings.showOverlay = newSettings.showOverlay
-        settings.keepStaticOverlays = newSettings.keepStaticOverlays
         settings.protectSubtitles = newSettings.protectSubtitles
+        settings.reticleInputProtection = newSettings.reticleInputProtection
         settings.audioOffsetMs = newSettings.audioOffsetMs
         audio?.setOffset(milliseconds: newSettings.audioOffsetMs)
-        settings.blendFallback = newSettings.blendFallback
         settings.sharpness = newSettings.sharpness
         settings.upscaler = newSettings.upscaler
         engine?.update(settings: settings)
         window?.overlayVisible = newSettings.showOverlay
         engine?.showFPSCounter = newSettings.showOverlay
         Diagnostics.shared.event(
-            "live settings frameGeneration=always subtitles=\(settings.protectSubtitles) sceneCutFallback=\(settings.sceneCutFallback) keepStatic=\(settings.keepStaticOverlays) blendFallback=\(settings.blendFallback) sharpness=\(settings.sharpness) upscaler=\(settings.upscaler.rawValue)"
+            "live settings frameGeneration=always subtitles=\(settings.protectSubtitles) sceneCutFallback=\(settings.sceneCutFallback) sharpness=\(settings.sharpness) upscaler=\(settings.upscaler.rawValue)"
         )
     }
 
-    // MARK: Pipeline
-
     private func startSource() {
         audio?.resetSync()
-        guard case .console(let console, let credentials) = target, let engine else { return }
+        guard let target, let engine else { return }
         generation += 1
         let generation = generation
-        attemptConnected = false
+        streamHealth = nil
         attemptHasVideo = false
         videoBytes.reset()
 
@@ -193,7 +166,7 @@ final class StreamCoordinator: ObservableObject {
             do {
                 let internet = try await self?.internetProvider?()
                 guard let self, generation == self.generation, self.isActive, self.phase != .stopping else { return }
-                self.startResolvedSource(console, credentials: credentials, engine: engine, internet: internet, generation: generation)
+                self.startResolvedSource(target.console, credentials: target.credentials, engine: engine, internet: internet, generation: generation)
             } catch {
                 guard let self, generation == self.generation else { return }
                 self.teardown(alert: EndAlert(title: "Couldn't connect", message: error.localizedDescription), completion: nil)
@@ -207,7 +180,6 @@ final class StreamCoordinator: ObservableObject {
         session.onEvent = { [weak self] event in
             Self.onMain { self?.handle(event, generation: generation) }
         }
-        // InputManager.apply hands off to its own queue, so it is safe on the core thread.
         session.onFeedback = { [weak input] feedback in input?.apply(feedback) }
         let frameSink: FrameSink
         if debugLogs {
@@ -280,20 +252,14 @@ final class StreamCoordinator: ObservableObject {
             }
             phase = .connecting(message)
         case .connected:
-            guard !attemptConnected else { return }
-            attemptConnected = true
+            guard streamHealth == nil else { return }
+            streamHealth = StreamHealth(since: HostClock.now())
+            connectionTimeout?.cancel()
+            connectionTimeout = nil
             if attemptHasVideo {
                 showStreamIfReady()
             } else {
                 phase = .connecting("Waiting for video…")
-                firstFrameTimeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                    guard let self, generation == self.generation, case .connecting = self.phase else { return }
-                    self.teardown(
-                        alert: EndAlert(title: "No video from the PS5", message: "The PS5 connected, but no playable video arrived."),
-                        completion: nil
-                    )
-                }
             }
         case .loginPinRequired:
             window?.promptForLoginPin { [weak self] pin in
@@ -336,11 +302,7 @@ final class StreamCoordinator: ObservableObject {
     }
 
     private func showStreamIfReady() {
-        guard attemptConnected, attemptHasVideo, let window else { return }
-        firstFrameTimeout?.cancel()
-        firstFrameTimeout = nil
-        connectionTimeout?.cancel()
-        connectionTimeout = nil
+        guard streamHealth != nil, attemptHasVideo, let window else { return }
         phase = .streaming
         beginDisplayActivity()
         window.show()
@@ -358,9 +320,7 @@ final class StreamCoordinator: ObservableObject {
         retryResetWork?.cancel()
         connectionTimeout?.cancel()
         connectionTimeout = nil
-        firstFrameTimeout?.cancel()
-        firstFrameTimeout = nil
-        let wait = SessionRetryPolicy.wait(consoleHoldsSession: consoleHoldsSession, wasPlaying: attemptConnected)
+        let wait = SessionRetryPolicy.wait(consoleHoldsSession: consoleHoldsSession, wasPlaying: streamHealth != nil)
         let delay = SessionRetryPolicy.seconds(wait, retry: retry)
         let count = "\(retry)/\(SessionRetryPolicy.maxRetries)"
         Diagnostics.shared.event("transient failure, reconnecting in \(Int(delay)) s (\(wait), \(count)): \(alert.message)")
@@ -372,7 +332,7 @@ final class StreamCoordinator: ObservableObject {
             }
         phase = .connecting(status)
         engine?.showNotice(status, seconds: max(delay + 3, 6))
-        self.generation += 1  // silence the dying session
+        self.generation += 1
         window?.dismissLoginPrompt()
         let waiting = self.generation
         stopMicrophone()
@@ -412,8 +372,6 @@ final class StreamCoordinator: ObservableObject {
         retryResetWork?.cancel()
         connectionTimeout?.cancel()
         connectionTimeout = nil
-        firstFrameTimeout?.cancel()
-        firstFrameTimeout = nil
         input.sink = nil
         latencyProbe?.stop()
         if let hidStats = input.resetFeedback() { Diagnostics.shared.event("dualsense hid: \(hidStats)") }
@@ -441,7 +399,6 @@ final class StreamCoordinator: ObservableObject {
             audio?.stop()
             recordingFinishes.wait()
         }) { [weak self] in
-            // The engine outlives the source so in-flight decoder output still has a sink.
             engine?.reset()
             if let self {
                 self.endTrace()
@@ -454,8 +411,6 @@ final class StreamCoordinator: ObservableObject {
             completion?()
         }
     }
-
-    // MARK: Diagnostics
 
     private func beginTrace(startedAt: Date) {
         endTrace()
@@ -470,11 +425,10 @@ final class StreamCoordinator: ObservableObject {
         Diagnostics.shared.event("CSV decode_ms measures arrival to decoded output, including queueing and source recording; it is not decoder-call duration")
     }
 
-    /// Chosen settings and environment. Never logs credentials or the account id.
     private func logEnvironment() {
         let d = Diagnostics.shared
         let s = settings
-        if case .console(let console, _) = target {
+        if let console = target?.console {
             d.event("target ps5 \(console.nickname) host=\(console.host)")
             d.event("console link: \(SystemReport.consoleLink(host: console.host))")
         }
@@ -482,7 +436,7 @@ final class StreamCoordinator: ObservableObject {
             "settings \(s.width)x\(s.height)@\(s.streamFPS) bitrate=\(s.bitrateKbps)kbps codec=\(s.codec.label) fullscreen=\(s.fullscreen) sceneCutFallback=\(s.sceneCutFallback) sharpness=\(s.sharpness)"
         )
         d.event(
-            "frame generation enabled=always subtitles=\(s.protectSubtitles) keepWarm=\(s.keepLLFIWarm) keepStatic=\(s.keepStaticOverlays) blendFallback=\(s.blendFallback) buffers=\(DisplayBuffering.stored().drawableCount)"
+            "frame generation enabled=always subtitles=\(s.protectSubtitles) buffers=\(DisplayBuffering.stored().drawableCount)"
         )
         if let screen = window?.screen {
             d.event("display \(screen.localizedName) \(DisplayInfo.hzText(Double(screen.maximumFramesPerSecond))) Hz frame=\(screen.frame)")
@@ -492,7 +446,6 @@ final class StreamCoordinator: ObservableObject {
         d.event("controller feedback \(input.feedbackSummary) (setting: \(DualSenseFeedbackMode.stored().title))")
     }
 
-    /// Once a second: measured video bitrate and transport stats into Telemetry and the trace.
     private func startStatsTimer() {
         statsTimer?.invalidate()
         lastStatsTime = HostClock.now()
@@ -509,27 +462,48 @@ final class StreamCoordinator: ObservableObject {
         let elapsed = max(HostClock.seconds(now - lastStatsTime), 0.001)
         lastStatsTime = now
         let kbps = Double(videoBytes.take()) * 8 / 1000 / elapsed
-        Telemetry.shared.update { $0.bitrateKbps = kbps }
         guard let session = source else { return }
-        if attemptConnected, attemptHasVideo, StreamHealth.videoTimedOut(lastArrival: videoBytes.lastArrival, now: now) {
-            sessionEnded(transient: true, alert: EndAlert(title: "Connection lost", message: "No video has arrived from the PS5 for five seconds. Reconnect after checking the console and network."), generation: generation)
-            return
+        let stats = session.stats
+        if var health = streamHealth {
+            let restricted = stats.display_restricted
+            if restricted != health.restricted {
+                Diagnostics.shared.event("PS5 display restriction changed to \(restricted)")
+                if !attemptHasVideo {
+                    phase = .connecting(restricted ? "This PS5 screen can’t be streamed. Return to the game." : "Waiting for video…")
+                }
+            }
+            if restricted && attemptHasVideo {
+                engine?.showNotice("PS5 screen unavailable. Return to the game.", seconds: 1.5)
+            }
+            let timedOut = health.timedOut(
+                restricted: restricted, hasVideo: attemptHasVideo, lastArrival: videoBytes.lastArrival, now: now)
+            streamHealth = health
+            if timedOut {
+                if !attemptHasVideo {
+                    teardown(alert: EndAlert(title: "No video from the PS5", message: "The PS5 connected, but no playable video arrived."), completion: nil)
+                    return
+                }
+                sessionEnded(transient: true, alert: EndAlert(title: "Connection lost", message: "No video has arrived from the PS5 for five seconds. Reconnect after checking the console and network."), generation: generation)
+                return
+            }
         }
         if debugLogs { Diagnostics.shared.event(audio?.diagnostics ?? "audio output unavailable") }
         timingTicks += 1
         if debugLogs, timingTicks % 5 == 0 { Diagnostics.shared.event(input.takeTimingSummary()) }
-        let stats = session.stats
-        Telemetry.shared.update { $0.packetsLost = stats.packets_lost }
+        Telemetry.shared.update {
+            $0.bitrateKbps = kbps
+            $0.packetsLost = stats.packets_lost
+            $0.targetBitrateBps = stats.server_target_bitrate
+        }
         noteLoss(received: stats.packets_received, lost: stats.packets_lost, now: now)
         Diagnostics.shared.event(
             String(
-                format: "session stats connected=%d kbps=%.0f target_kbps=%lld received=%llu lost=%llu idr=%llu warnings=%llu errors=%llu",
+                format: "session stats connected=%d kbps=%.0f target_bps=%lld received=%llu lost=%llu idr=%llu warnings=%llu errors=%llu",
                 stats.connected ? 1 : 0, kbps, stats.server_target_bitrate, stats.packets_received, stats.packets_lost,
                 stats.idr_requests, stats.warnings, stats.errors
             ))
     }
 
-    /// Three lossy seconds out of the last five shows a short notice, at most once a minute.
     private func noteLoss(received: UInt64, lost: UInt64, now: UInt64) {
         let total = received + lost
         lossySeconds.append(total > 50 && Double(lost) / Double(total) > 0.03)
@@ -570,9 +544,6 @@ final class StreamCoordinator: ObservableObject {
         return name.takeRetainedValue() as String
     }
 
-    // MARK: Display sleep
-
-    /// Controller input doesn't reset the idle timer, so without this the TV/panel would sleep mid-game.
     private func beginDisplayActivity() {
         guard activity == nil else { return }
         activity = ProcessInfo.processInfo.beginActivity(
@@ -586,11 +557,6 @@ final class StreamCoordinator: ObservableObject {
         activity = nil
     }
 
-    // MARK: Helpers
-
-    /// Runs blocking work (session/source joins) on a background queue, then `then` on main.
-    /// The pipeline objects are handed across threads deliberately: their stop()s are documented as
-    /// callable off main, which is the only thing done with them there.
     nonisolated private static func offMain(_ work: @escaping () -> Void, then: @escaping @MainActor () -> Void) {
         let box = UncheckedSendable((work, then))
         DispatchQueue.global(qos: .userInitiated).async {
@@ -599,7 +565,6 @@ final class StreamCoordinator: ObservableObject {
         }
     }
 
-    /// Session events are documented as main-queue, but don't crash if a backend delivers elsewhere.
     nonisolated private static func onMain(_ body: @escaping @MainActor () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated(body)
@@ -670,7 +635,7 @@ extension StreamCoordinator: StreamWindowDelegate {
     }
 
     func streamWindowToggledLatencyProbe() {
-        guard let latencyProbe else { return }  // only with debug logs on
+        guard let latencyProbe else { return }
         latencyProbe.toggle()
     }
 
@@ -682,12 +647,13 @@ extension StreamCoordinator: StreamWindowDelegate {
         recordingOutput.start(url: VideoRecording.root.appendingPathComponent(name))
         isRecording = true
         recordingMessage = nil
-        engine?.showNotice("Recording started", seconds: 2)
+        engine?.setRecording(true)
     }
 
     private func stopRecording() {
         guard isRecording else { return }
         isRecording = false
+        engine?.setRecording(false)
         let generation = recordingGeneration
         let finishes = recordingFinishes
         finishes.enter()
@@ -733,7 +699,6 @@ private struct UncheckedSendable<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-/// Video bytes received since the last stats tick (written on the source thread, read on main).
 private final class ByteCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var bytes = 0
@@ -755,8 +720,16 @@ private final class ByteCounter: @unchecked Sendable {
     }
 }
 
-enum StreamHealth {
-    static func videoTimedOut(lastArrival: UInt64, now: UInt64) -> Bool {
-        lastArrival > 0 && now >= lastArrival && HostClock.seconds(now - lastArrival) >= 5
+struct StreamHealth {
+    private(set) var restricted = false
+    private(set) var since: UInt64
+
+    mutating func timedOut(restricted: Bool, hasVideo: Bool, lastArrival: UInt64, now: UInt64) -> Bool {
+        if self.restricted != restricted {
+            self.restricted = restricted
+            since = now
+        }
+        let start = hasVideo ? max(lastArrival, since) : since
+        return !restricted && now >= start && HostClock.seconds(now - start) >= (hasVideo ? 5 : 12)
     }
 }

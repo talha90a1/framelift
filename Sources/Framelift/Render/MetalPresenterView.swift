@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// CAMetalLayer view presenting 4:2:0 frames, driven by a per-screen NSView.displayLink on a render thread.
-// No CPU waits on the GPU: frame textures stay alive through command-buffer handlers.
 import AppKit
 import CoreVideo
 import Metal
 import QuartzCore
 
-/// A run loop thread that owns the display link, the pacer and all presentation state.
 final class RenderThread: Thread, @unchecked Sendable {
     private var runLoop: CFRunLoop?
     private let started = DispatchSemaphore(value: 0)
@@ -21,7 +18,6 @@ final class RenderThread: Thread, @unchecked Sendable {
 
     override func main() {
         runLoop = CFRunLoopGetCurrent()
-        // Keep the run loop alive with no other sources.
         var ctx = CFRunLoopSourceContext()
         let source = CFRunLoopSourceCreate(nil, 0, &ctx)
         CFRunLoopAddSource(runLoop, source, .defaultMode)
@@ -37,7 +33,6 @@ final class RenderThread: Thread, @unchecked Sendable {
         CFRunLoopWakeUp(runLoop)
     }
 
-    /// One-shot timer at host time `hostSeconds` (CACurrentMediaTime base) on this thread.
     func schedule(atHostTime hostSeconds: Double, _ block: @escaping () -> Void) -> CFRunLoopTimer? {
         guard let runLoop else { return nil }
         let fire = CFAbsoluteTimeGetCurrent() + (hostSeconds - CACurrentMediaTime())
@@ -57,22 +52,15 @@ final class RenderThread: Thread, @unchecked Sendable {
     }
 }
 
-/// One display-link callback, on the render thread.
 struct DisplayTick {
-    /// Host time (s) at which a frame committed now will be on screen.
     var targetTime: Double
-    /// Refresh period of the screen the view is on (s).
     var refresh: Double
-    /// Always nil with NSView.displayLink.
     var drawable: CAMetalDrawable?
 }
 
 protocol PresenterClient: AnyObject {
-    /// Render thread.
     func presenter(_ view: MetalPresenterView, tick: DisplayTick)
-    /// Main thread: the window moved to another screen (or the link was rebuilt).
     func presenterScreenChanged(_ view: MetalPresenterView, display: DisplayInfo?)
-    /// Main thread: the window became visible or not (occlusion, hidden, minimised).
     func presenterVisibilityChanged(_ view: MetalPresenterView, visible: Bool)
 }
 
@@ -80,8 +68,6 @@ extension PresenterClient {
     func presenterVisibilityChanged(_ view: MetalPresenterView, visible: Bool) {}
 }
 
-/// 3 drawables are needed to reach the direct display path (no compositor pass); with 2 the layer
-/// can stay composited, costing a refresh, but a slow Mac drops fewer frames.
 enum DisplayBuffering: String, CaseIterable, Identifiable {
     case double, triple
     var id: String { rawValue }
@@ -95,24 +81,17 @@ enum DisplayBuffering: String, CaseIterable, Identifiable {
 
 final class MetalPresenterView: NSView {
     weak var client: PresenterClient?
-    /// From the "Display buffers" setting (DisplayBuffering), applied live.
     private static var drawableCount: Int { DisplayBuffering.stored().drawableCount }
     let renderThread = RenderThread()
 
     private(set) var metalLayer: CAMetalLayer!
-    /// Pin the link at 60 Hz on 120 Hz screens.
-    var preferSixtyHz = false { didSet { if oldValue != preferSixtyHz, window != nil { rebuildDisplayLink() } } }
     private var context: RenderContext?
-    /// Final-present encoder (YUV->RGB, upscale, HUD). Render thread.
     private(set) var presentEncoder: PresentEncoder?
     private var hud: HUDText?
     var sharpness: Float = Float(StreamSettingsLimits.defaultSharpness)
     var upscaler: Upscaler = .sharp
-    /// Method the last present used (render thread).
     private(set) var lastUpscaleMethod: UpscaleMethod = .bilinear
     private var lastUpscaleLog: Double = 0
-    /// Colour handling (any thread; applied on the next present). Follows the app setting stored
-    /// under `ColourMode.defaultsKey` live.
     var colourMode: ColourMode {
         get { stateLock.withLock { _colourMode } }
         set { stateLock.withLock { _colourMode = newValue } }
@@ -123,8 +102,6 @@ final class MetalPresenterView: NSView {
     private var requestedLayerSpace = LayerColourSpace.sRGB
     private var requestedLayerRevision = 0
     private var appliedLayerRevision = 0
-    /// Render thread: lines of the in-frame HUD, nil hides it. Drawn in the same render pass
-    /// as the video (no overlay layer), so direct-to-display stays possible.
     func setHUD(_ lines: [HUDLine]?) {
         guard let lines else { hudVisible = false; return }
         hud?.update(lines)
@@ -150,9 +127,7 @@ final class MetalPresenterView: NSView {
     private static func fitsAbove720p(_ size: CGSize) -> Bool {
         size.width > CGFloat(AppleMLUpscaler.inputWidth) && size.height > CGFloat(AppleMLUpscaler.inputHeight)
     }
-    /// Window visibility for the event log (any thread): occlusion, app active, Space, key.
     var visibilitySummary: String { stateLock.withLock { _visibility } }
-    /// The screen's refresh as last read; a change (e.g. Variable <-> fixed) rebuilds the display link.
     private var _refreshCapability: RefreshCapability?
     private var screenParamsObserver: NSObjectProtocol?
     var linkKind: String { viewLink != nil ? "NSView.displayLink" : "none" }
@@ -187,7 +162,6 @@ final class MetalPresenterView: NSView {
         } catch {
             NSLog("[render] presenter setup failed: %@", "\(error)")
         }
-        // The Settings "Colour" and "Display buffers" pickers write UserDefaults; apply them live.
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
             self?.colourMode = ColourMode.stored()
             let count = Self.drawableCount
@@ -197,7 +171,6 @@ final class MetalPresenterView: NSView {
                 Diagnostics.shared.event("render: display buffering \(count) drawables")
             }
         }
-        // Switching the display to Variable (or back) mid-stream changes no window screen: re-read it.
         screenParamsObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) {
             [weak self] _ in
             MainActor.assumeIsolated { self?.screenParametersChanged() }
@@ -221,7 +194,6 @@ final class MetalPresenterView: NSView {
         l.wantsExtendedDynamicRangeContent = false
         l.preferredDynamicRange = .standard
         l.toneMapMode = .never
-        // Default mapping's space (sRGB) until the first frame's tags arrive; see ColourPipeline.swift.
         l.colorspace = LayerColourSpace.sRGB.makeColorSpace()
         l.backgroundColor = NSColor.black.cgColor
         l.isOpaque = true
@@ -229,8 +201,6 @@ final class MetalPresenterView: NSView {
         metalLayer = l
         return l
     }
-
-    // MARK: Geometry
 
     private func updateDrawableSize() {
         guard let metalLayer else { return }
@@ -282,8 +252,6 @@ final class MetalPresenterView: NSView {
         updateVisibility()
     }
 
-    /// Main thread. Caches the window's visibility for the event log and tells the client when
-    /// it becomes visible or not (an occluded window's presents are dropped by the window server).
     private func updateVisibility() {
         dispatchPrecondition(condition: .onQueue(.main))
         guard let window else { return }
@@ -301,9 +269,6 @@ final class MetalPresenterView: NSView {
         }
     }
 
-    // MARK: Display link
-
-    /// Main thread. Recreates the display link for the screen the window is on now.
     func rebuildDisplayLink() {
         dispatchPrecondition(condition: .onQueue(.main))
         viewLink?.invalidate(); viewLink = nil
@@ -320,25 +285,18 @@ final class MetalPresenterView: NSView {
             _refreshCapability = capability
         }
         Diagnostics.shared.event("render: refresh \(screen.localizedName) \(capability.summary) -> fixed vsync pacing")
-        var maxRate = Float(screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : Int(hz.rounded()))
-        var effectiveHz = hz
-        let multipleOf60 = (hz / 60).rounded()
-        if preferSixtyHz && maxRate >= 119 && abs(multipleOf60 - hz / 60) < 0.02 {
-            maxRate = 60
-            effectiveHz = hz / multipleOf60
-        }
+        let maxRate = Float(screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : Int(hz.rounded()))
         let rateRange = CAFrameRateRange(minimum: maxRate, maximum: maxRate, preferred: maxRate)
         let link = displayLink(target: self, selector: #selector(viewLinkFired(_:)))
         link.preferredFrameRateRange = rateRange
         viewLink = link
         renderThread.addDisplayLink { link.add(to: $0, forMode: .default) }
-        stateLock.withLock { _screenRefresh = 1 / effectiveHz }
+        stateLock.withLock { _screenRefresh = 1 / hz }
         lastTarget = 0
         measuredRefresh = 0
         client?.presenterScreenChanged(self, display: info)
     }
 
-    /// Refresh period: measured from consecutive targets when stable, else the screen's mode.
     private func refresh(for target: Double) -> Double {
         let nominal = stateLock.withLock { _screenRefresh }
         if lastTarget > 0 {
@@ -359,8 +317,6 @@ final class MetalPresenterView: NSView {
         client?.presenter(self, tick: DisplayTick(targetTime: target, refresh: r, drawable: nil))
     }
 
-    // MARK: Rendering (render thread)
-
     private func updateColour(_ tags: ColourTags, mode: ColourMode) {
         if let source = colourSource, source.tags == tags, source.mode == mode { return }
         colourSource = (tags, mode)
@@ -379,9 +335,6 @@ final class MetalPresenterView: NSView {
         }
     }
 
-    /// Draws `frame` aspect-fit into the drawable (or the layer's next one) and presents it, in one
-    /// command buffer.
-    /// `onPresented` gets the actual on-glass host time (0 when the drawable was dropped).
     @discardableResult
     func render(
         _ frame: CVPixelBuffer, upscaled: CVPixelBuffer? = nil, tags: ColourTags, drawable given: CAMetalDrawable?, targetTime: Double, refresh: Double,
@@ -390,14 +343,12 @@ final class MetalPresenterView: NSView {
         guard let ctx = context, let presentEncoder, let metalLayer else { return false }
         let (mode, appliedRevision) = stateLock.withLock { (_colourMode, appliedLayerRevision) }
         updateColour(tags, mode: mode)
-        // Drop drawables from before the colour-space change, including any supplied by the display link.
         guard appliedRevision == requestedLayerRevision else { return false }
         let format = PresentEncoder.outputFormat
         let asked = CACurrentMediaTime()
         let next = given ?? metalLayer.nextDrawable()
         let waited = CACurrentMediaTime() - asked
         if waited > 0.1, asked - lastSlowDrawableLog >= 1 {
-            // The window server is not giving drawables back.
             lastSlowDrawableLog = asked
             Diagnostics.shared.event(
                 String(
@@ -432,7 +383,7 @@ final class MetalPresenterView: NSView {
         if given != nil {
             cb.present(drawable)
         } else {
-            cb.present(drawable, atTime: targetTime - refresh * 0.5)  // half a refresh before the target vsync
+            cb.present(drawable, atTime: targetTime - refresh * 0.5)
         }
         cb.addCompletedHandler { cb in
             GPUTiming.shared.addPresent(cb)

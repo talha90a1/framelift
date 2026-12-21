@@ -51,6 +51,10 @@ For a direct cable from the PS5 to the Mac, use **System Settings › General �
 
 Open **Framelift › Settings…** to adjust the stream, display and controller options.
 
+- For games without native gyro aiming, choose **Advanced › Controller › Gyro to right stick**. Use **Hold L2** to aim only while pressing the mapped trigger.
+- On fast wired connections you can try a maximum bitrate above 100 Mbps. The experimental limit is 120 Mbps for 30 → 60 and 250 Mbps for native 60. Lower it if playback stalls.
+- The recording timer stays visible with the performance overlay off. The overlay shows received video bitrate and the PS5 target when available.
+
 ## How it works
 
 ```mermaid

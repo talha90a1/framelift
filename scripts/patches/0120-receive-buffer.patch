@@ -1,0 +1,83 @@
+AGPL-3.0-only with the chiaki OpenSSL exception. Follow the grow-only socket policy of chiaki-ng-core 14852ba.
+
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -276,14 +276,7 @@
+ 			ret = err;
+ 			goto error_sock;
+ 		}
+-		const int rcvbuf_val = takion->a_rwnd;
+-		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
+-		if(r < 0)
+-		{
+-			CHIAKI_LOGE(takion->log, "Takion failed to setsockopt SO_RCVBUF: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+-			ret = CHIAKI_ERR_NETWORK;
+-			goto error_sock;
+-		}
++		int r = 0;
+ 
+ #if defined(__APPLE__) && TARGET_OS_OSX
+ 		SInt32 majorVersion;
+@@ -364,14 +357,7 @@
+ 			ret = CHIAKI_ERR_NETWORK;
+ 			goto error_pipe;
+ 		}
+-		const int rcvbuf_val = takion->a_rwnd;
+-		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
+-		if(r < 0)
+-		{
+-			CHIAKI_LOGE(takion->log, "Takion failed to setsockopt SO_RCVBUF: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+-			ret = CHIAKI_ERR_NETWORK;
+-			goto error_sock;
+-		}
++		int r = 0;
+ 		if(info->ip_dontfrag)
+ 		{
+ #if defined(__APPLE__) && TARGET_OS_OSX
+@@ -500,36 +486,19 @@
+ 		// P5M also sets SO_PRIORITY 5 (Linux/Android only; above 6 needs CAP_NET_ADMIN).
+ 		// macOS has no SO_PRIORITY; SO_NET_SERVICE_TYPE above is its equivalent.
+ 
+-		// Receive buffer larger than chiaki's. chiaki asks for SO_RCVBUF equal to the a_rwnd it
+-		// announces in the protocol (0x19000, 100 KB): two numbers with different owners. a_rwnd
+-		// is a promise to the console and stays; SO_RCVBUF is the kernel's bucket here, and
+-		// 100 KB at 25 Mbps is only 32 ms. A 1080p keyframe easily passes 200 KB and arrives in
+-		// one burst; if the reading thread is off the CPU for a moment, the kernel drops the
+-		// excess silently. That closes a loop P5M saw in its logs: FEC failure -> IDR request ->
+-		// big keyframe burst -> buffer overflow -> FEC failure. Ask for 4 MiB, as PushFPS does
+-		// (DosukaSOL/PushFPS patch 0005): ~330 ms of headroom at 100 Mbps; 1 MB if refused.
+-		// The kernel may grant less, so the granted size is read back and logged.
+-		const int rcvbuf_sizes[] = { 4 * 1024 * 1024, 1024 * 1024 };
+-		int rcvbuf_wanted = 0;
+-		for(size_t i = 0; i < sizeof(rcvbuf_sizes) / sizeof(rcvbuf_sizes[0]); i++)
+-		{
+-			if(setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF,
+-					(const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_sizes[i], sizeof(rcvbuf_sizes[i])) == 0)
++		// Preserve an inherited PSN socket's buffer and keep the advertised window independent.
++		int current = 0;
++		socklen_t length = sizeof(current);
++		if(getsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (CHIAKI_SOCKET_BUF_TYPE)&current, &length) == 0)
++		{
++			for(int size = 4 * 1024 * 1024; size > current && size >= (int)takion->a_rwnd; size /= 2)
+ 			{
+-				rcvbuf_wanted = rcvbuf_sizes[i];
+-				break;
++				if(setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&size, sizeof(size)) == 0)
++					break;
+ 			}
+-		}
+-		if(!rcvbuf_wanted)
+-			CHIAKI_LOGW(takion->log, "Takion: larger SO_RCVBUF refused; carrying on with %d B", (int)takion->a_rwnd);
+-		else
+-		{
+-			int granted = 0;
+-			socklen_t granted_size = sizeof(granted);
+-			if(getsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF,
+-					(CHIAKI_SOCKET_BUF_TYPE)&granted, &granted_size) == 0)
+-				CHIAKI_LOGI(takion->log, "Takion: receive buffer asked %d B, granted %d B", rcvbuf_wanted, granted);
++			if(getsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (CHIAKI_SOCKET_BUF_TYPE)&current, &length) == 0)
++				CHIAKI_LOGI(takion->log, "Takion: receive buffer %d B", current);
+ 		}
+ 	}
+ 
+ 	err = chiaki_thread_create(&takion->thread, takion_thread_func, takion);

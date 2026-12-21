@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Input-to-display latency probe (Cmd+Shift+L): times a button press to the first frame whose luma changes.
-// Sits between input -> session and decoder -> renderer; only in the pipeline with "Debug logs" on.
 import CoreVideo
 import Foundation
 
@@ -13,16 +11,14 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
     private var lastButtons: ControllerSnapshot.Buttons = []
     private var pressTime: UInt64?
     private var previous: [UInt8]?
-    private var baseline: Double = 4 // EMA of ordinary frame-to-frame luma change (0-255)
+    private var baseline: Double = 4
     private var samples: [Double] = []
-    // Automatic mode.
     private var autoPrevious: [UInt8]?
     private var stillFrames = 0
     private var autoPress: UInt64?
     private var autoSamples: [Double] = []
     private static let autoButtons: ControllerSnapshot.Buttons = [.cross, .circle, .square, .triangle, .left, .right, .up, .down, .l1, .r1, .options]
 
-    /// Shown by the telemetry overlay while active (main thread reads under its lock).
     static let status = ProbeStatus()
 
     init(controller: ControllerSink, frames: FrameSink, status: ProbeStatus = LatencyProbe.status) {
@@ -33,7 +29,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
 
     var isActive: Bool { lock.withLock { active } }
 
-    /// Arms the probe, or stops it when it is already armed. Returns whether it runs now.
     @discardableResult
     func toggle() -> Bool {
         if isActive {
@@ -49,7 +44,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         return true
     }
 
-    /// Safe to call when idle.
     func stop() {
         let wasActive = lock.withLock { () -> Bool in
             defer { active = false; pressTime = nil; previous = nil; samples = [] }
@@ -59,8 +53,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         status.set(nil)
         Diagnostics.shared.event("latency probe off")
     }
-
-    // MARK: ControllerSink
 
     func send(_ state: ControllerSnapshot) {
         lock.withLock {
@@ -76,8 +68,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         controller?.send(state)
     }
 
-    // MARK: FrameSink
-
     func submit(_ frame: DecodedFrame) {
         if let thumb = Self.thumbnail(frame.pixelBuffer) {
             if isActive { observeManual(thumb, arrival: frame.arrivalHostTime) } else { observeAuto(thumb, arrival: frame.arrivalHostTime) }
@@ -89,8 +79,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         lock.withLock { previous = nil; autoPrevious = nil; stillFrames = 0; autoPress = nil }
         frames.reset()
     }
-
-    // MARK: Frames
 
     private func observeManual(_ thumb: [UInt8], arrival: UInt64) {
         lock.lock(); defer { lock.unlock() }
@@ -125,12 +113,10 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         baseline += (min(diff, 40) - baseline) * 0.05
     }
 
-    /// Times a press made on a still screen to the first frame where a visible part of it changes.
     private func observeAuto(_ thumb: [UInt8], arrival: UInt64) {
         lock.lock(); defer { lock.unlock() }
         defer { autoPrevious = thumb }
         guard let prev = autoPrevious, prev.count == thumb.count else { return }
-        // Samples that changed by more than 24 of 255: encoder noise on a still screen stays below it.
         var changed = 0
         for i in 0..<thumb.count where abs(Int(thumb[i]) - Int(prev[i])) > 24 { changed += 1 }
         if let press = autoPress {
@@ -152,7 +138,6 @@ final class LatencyProbe: ControllerSink, FrameSink, @unchecked Sendable {
         stillFrames = changed <= 1 ? stillFrames + 1 : 0
     }
 
-    /// 64×36 samples of the luma plane.
     private static func thumbnail(_ buffer: CVPixelBuffer) -> [UInt8]? {
         guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }

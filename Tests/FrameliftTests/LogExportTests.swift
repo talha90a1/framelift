@@ -141,7 +141,7 @@ struct SessionSummaryTests {
         #expect(s.arrivalToMid?.count == 3)
         #expect(s.arrivalToReal == .init(mean: 46.5, p95: 54, count: 4))
         #expect(s.missedDeadlines == 2 && s.missedDeadlineBlends == 1)
-        #expect(s.packetsLost == 7)  // 5 before the reconnect + 2 after
+        #expect(s.packetsLost == 7)
         #expect(s.bitrateMbps == 23.5...41.0)
         #expect(s.thermalStates == ["nominal", "fair"])
         #expect(s.inputLagMedianMs == 80 && s.inputLagSamples == 3)
