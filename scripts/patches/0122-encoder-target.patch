@@ -1,0 +1,35 @@
+LicenseRef-AGPL-3.0-only-OpenSSL. Report the PS5 encoder target without enabling verbose protocol logs.
+
+--- a/lib/include/chiaki/session.h
++++ b/lib/include/chiaki/session.h
+@@ -183,6 +183,7 @@
+ 	CHIAKI_EVENT_HAPTIC_INTENSITY,
+ 	CHIAKI_EVENT_TRIGGER_INTENSITY,
+ 	CHIAKI_EVENT_VIDEO_FEC_FAILURE,
++	CHIAKI_EVENT_ENCODER_TARGET,
+ } ChiakiEventType;
+ 
+ typedef struct chiaki_event_t
+@@ -208,6 +209,7 @@
+ 		ChiakiDualSenseEffectIntensity intensity;
+ 		char server_nickname[0x20];
+ 		ChiakiVideoFecFailureEvent video_fec_failure;
++		uint32_t encoder_target_bps;
+ 	};
+ } ChiakiEvent;
+ 
+--- a/lib/src/streamconnection.c
++++ b/lib/src/streamconnection.c
+@@ -842,6 +842,12 @@
+ 	case tkproto_TakionMessage_PayloadType_CONNECTIONQUALITY:
+ 	{
+ 		tkproto_ConnectionQualityPayload q = msg.connection_quality_payload;
++		if(msg.has_connection_quality_payload && q.has_target_bitrate)
++		{
++			ChiakiEvent event = { .type = CHIAKI_EVENT_ENCODER_TARGET };
++			event.encoder_target_bps = q.target_bitrate;
++			chiaki_session_send_event(stream_connection->session, &event);
++		}
+ 		CHIAKI_LOGV(
+ 			stream_connection->log,
+ 			"StreamConnection received connection quality: target_bitrate=%d, "

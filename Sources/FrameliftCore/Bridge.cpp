@@ -81,8 +81,8 @@ ControllerState toCore(const VRControllerState& in) {
 Codec toCore(VRCodec codec) {
     switch (codec) {
     case VR_CODEC_H264: return Codec::H264;
-    case VR_CODEC_H265: return Codec::H265;
-    case VR_CODEC_H265_HDR: return Codec::H265Hdr;
+    case VR_CODEC_H265:
+    case VR_CODEC_H265_HDR: return Codec::H265; // Legacy value 2 also requests SDR.
     }
     return Codec::H264;
 }
@@ -454,7 +454,6 @@ void VRSession::run() noexcept {
                 d.metadata_recovered_frames = native.metadataRecoveredFrames;
                 d.chiaki_video_bytes = native.videoBytes;
                 d.server_target_bitrate = native.serverTargetBitrate;
-                d.quality_reports = native.qualityReports;
                 const auto deliveredVideo = [&] {
                     std::lock_guard lock(videoMetricsMutex);
                     return videoMetrics;
@@ -485,6 +484,7 @@ void VRSession::run() noexcept {
                 d.audio_source_channels = native.audioSourceChannels;
                 VRStats next{};
                 next.connected = native.connected;
+                next.display_restricted = native.displayRestricted;
                 next.video_units = deliveredVideo.units;
                 next.audio_blocks = audioBlocks;
                 next.packets_received = native.packetReceived;

@@ -103,7 +103,7 @@ void checkPopped(const QueuedVideo& unit, Codec codec) {
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     Reader r{data, size};
-    const auto codec = static_cast<Codec>(r.u8() % 3);
+    const auto codec = r.u8() & 1 ? Codec::H265 : Codec::H264;
     QueueLimits limits;
     limits.maxFrames = 1 + r.u8() % 6;
     VideoIngress ingress(limits);

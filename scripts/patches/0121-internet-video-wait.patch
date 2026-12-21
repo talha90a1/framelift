@@ -1,0 +1,205 @@
+Adapted from takefy-dev/chiaki-ng-framegen 2bc2ee8 (LicenseRef-AGPL-3.0-only-OpenSSL). Keep early FEC and the full keyframe queue.
+
+--- a/lib/include/chiaki/takion.h
++++ b/lib/include/chiaki/takion.h
+@@ -10,6 +10,7 @@
+ #include "seqnum.h"
+ #include "stoppipe.h"
+ #include "reorderqueue.h"
++#include "videowait.h"
+ #include "feedback.h"
+ #include "takionsendbuffer.h"
+ 
+@@ -160,6 +161,7 @@
+ 	ChiakiReorderQueue data_queue;
+ 	ChiakiReorderQueue video_queue;
+ 	bool video_queue_initialized;
++	ChiakiVideoWait video_wait;
+ 	int64_t video_queue_head_wait_start_us;
+ 	uint64_t video_queue_head_wait_seq_num;
+ 	// Video units delivered in the current frame, to judge whether FEC covers a gap (P5M 0052).
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -47,7 +47,7 @@
+ // entries a packet missing near the head filled the queue during the wait, and later packets
+ // that had arrived were evicted. The head wait below still bounds how long a gap holds delivery.
+ #define TAKION_AV_VIDEO_REORDER_QUEUE_SIZE_EXP 10 // => 1024 entries
+-#define TAKION_AV_REORDER_TIMEOUT_US 16000 // ~1 frame at 60fps
++
+ 
+ #define TAKION_POSTPONE_PACKETS_SIZE 32
+ 
+@@ -200,6 +200,7 @@
+ 	takion->log = info->log;
+ 	takion->close_socket = info->close_socket;
+ 	takion->version = info->protocol_version;
++	chiaki_video_wait_init(&takion->video_wait, sock != NULL && info->enable_crypt);
+ 	takion->disable_audio_video = info->disable_audio_video;
+ 	takion->ext_size = 0;
+ 	takion->ext_counter = 0;
+@@ -1203,13 +1204,13 @@
+ 
+ /**
+  * Pull and dispatch all in-order entries from the given AV queue.
+- * If the head packet is missing, wait up to TAKION_AV_REORDER_TIMEOUT_US before
++ * If the head packet is missing, wait up to the video deadline before
+  * skipping it, then retry. This handles WiFi jitter without stalling on lost packets.
+  */
+ /*
+  * FEC-aware early skip, ported from P5M patch 0052 (beecrepaldi-afk/P5M, AGPL-3.0).
+  *
+- * The queue normally waits up to TAKION_AV_REORDER_TIMEOUT_US for a missing video packet. When
++ * The queue normally waits up to 16 ms for a missing video packet. When
+  * the unit indices prove how many units of the current frame are gone and the frame's FEC
+  * units can still rebuild them, waiting buys nothing: the frame can be completed now, so the
+  * gap is skipped at once instead of holding every packet behind it for ~16 ms.
+@@ -1322,7 +1323,7 @@
+ 			free(entry);
+ 		}
+ 
+-		if(made_progress)
++		if(!queue->count || (made_progress && !takion->video_wait.adaptive))
+ 			*head_wait_start_us = 0;
+ 
+ 		if(chiaki_reorder_queue_count(queue) == 0)
+@@ -1339,6 +1340,7 @@
+ 			else
+ 			{
+ 				// A genuinely new gap appeared; start a fresh timeout window.
++				chiaki_video_wait_begin(&takion->video_wait, now);
+ 				*head_wait_start_us = now;
+ 				*head_wait_seq_num = queue->begin;
+ 				break;
+@@ -1359,12 +1361,16 @@
+ 		// Head slot is missing (packet lost or not yet arrived)
+ 		if(*head_wait_start_us == 0)
+ 		{
++			chiaki_video_wait_begin(&takion->video_wait, now);
+ 			*head_wait_start_us = now;
+ 			*head_wait_seq_num = queue->begin;
+ 			if(!fec_covers)
+ 				break;
+ 		}
+-		if(!fec_covers && now - *head_wait_start_us <= TAKION_AV_REORDER_TIMEOUT_US)
++		if(!fec_covers && now - *head_wait_start_us < takion->video_wait.active_us)
++			break;
++
++		if(missing >= queue->count)
+ 			break;
+ 
+ 		if(fec_covers)
+@@ -1373,27 +1379,13 @@
+ 		{
+ 			takion->reorder_timeout_skips++;
+ 			takion->reorder_timeout_skip_us += (uint64_t)(now - *head_wait_start_us);
+-		}
+-		// Timeout exceeded (or FEC covers the gap): skip directly to the first buffered packet so startup
+-		// and burst reordering only pay a single timeout.
+-		uint64_t skipped = 0;
+-		while(skipped < queue->count)
+-		{
+-			uint64_t seq_num_peek;
+-			void *entry_user;
+-			if(chiaki_reorder_queue_peek(queue, skipped, &seq_num_peek, &entry_user))
+-				break;
+-			skipped++;
+-		}
+-		if(skipped >= queue->count)
+-			break;
+-
+-		CHIAKI_LOGD(takion->log, "Takion AV reorder timeout: skipping %llu missing packet(s) before %#llx",
+-			(unsigned long long)skipped,
+-			(unsigned long long)queue->seq_num_add(queue->begin, skipped));
+-		queue->begin = queue->seq_num_add(queue->begin, skipped);
+-		queue->count -= skipped;
+-		*head_wait_start_us = 0;
++			chiaki_video_wait_missed(&takion->video_wait, *head_wait_start_us, queue->begin, missing, now);
++		}
++		queue->begin = queue->seq_num_add(queue->begin, missing);
++		queue->count -= missing;
++		// Multiple holes already in one remote burst share a single deadline.
++		if(!takion->video_wait.adaptive)
++			*head_wait_start_us = 0;
+ 		made_progress = true;
+ 	}
+ }
+@@ -1421,7 +1413,7 @@
+ 		if(head_wait_start_us == 0)
+ 			continue;
+ 
+-		int64_t remaining_us = TAKION_AV_REORDER_TIMEOUT_US - (now - head_wait_start_us);
++		int64_t remaining_us = takion->video_wait.active_us - (now - head_wait_start_us);
+ 		if(remaining_us <= 0)
+ 			return 0;
+ 
+@@ -2110,6 +2102,8 @@
+ 	entry->buf_size = buf_size;
+ 	entry->packet = packet;
+ 
++	if(takion->video_wait.adaptive && (*head_wait || takion->video_wait.missed_count))
++		chiaki_video_wait_arrival(&takion->video_wait, *head_wait, queue->begin, packet.packet_index, chiaki_time_now_monotonic_us());
+ 	chiaki_reorder_queue_push(queue, packet.packet_index, entry);
+ 	takion_av_queue_flush_with_timeout(takion, queue, head_wait, head_wait_seq_num);
+ }
+--- /dev/null
++++ b/lib/include/chiaki/videowait.h
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
++#ifndef CHIAKI_VIDEO_WAIT_H
++#define CHIAKI_VIDEO_WAIT_H
++#include <stdint.h>
++#include <stdbool.h>
++
++typedef struct {
++	bool adaptive;
++	int64_t next_us, active_us, updated_us, missed_start;
++	uint16_t missed_first, missed_count;
++} ChiakiVideoWait;
++
++static inline void chiaki_video_wait_init(ChiakiVideoWait *w, bool adaptive)
++{
++	ChiakiVideoWait initial = { adaptive, 16000, 16000, 0, 0, 0, 0 };
++	*w = initial;
++}
++
++static inline void chiaki_video_wait_begin(ChiakiVideoWait *w, int64_t now)
++{
++	if(now - w->updated_us >= 20000000)
++	{
++		w->next_us = 16000;
++		w->missed_count = 0;
++	}
++	w->active_us = w->next_us;
++}
++
++static inline void chiaki_video_wait_missed(ChiakiVideoWait *w, int64_t start, uint16_t first, uint16_t count, int64_t now)
++{
++	if(!w->adaptive)
++		return;
++	if(w->missed_start != start)
++		w->next_us = w->next_us > 10000 ? w->next_us - 2000 : 8000;
++	w->updated_us = now;
++	w->missed_start = start;
++	w->missed_first = first;
++	w->missed_count = count;
++}
++
++static inline void chiaki_video_wait_arrival(ChiakiVideoWait *w, int64_t start, uint16_t head, uint16_t index, int64_t now)
++{
++	if(!w->adaptive)
++		return;
++	if(!start || index != head)
++	{
++		if((uint16_t)(index - w->missed_first) >= w->missed_count)
++			return;
++		start = w->missed_start;
++		w->missed_count = 0;
++	}
++	const int64_t delay = now - start;
++	if(delay >= 0 && delay <= 36000 && delay + 4000 > w->next_us)
++	{
++		w->next_us = delay > 32000 ? 36000 : delay + 4000;
++		w->updated_us = now;
++	}
++}
++#endif

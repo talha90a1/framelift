@@ -37,11 +37,11 @@ struct NativeSnapshot {
     bool connected=false;
     std::uint64_t warnings=0,errors=0,videoCallbacks=0,audioCallbacks=0;
     int lastQuitReason=0,lastApiError=0;
+    bool displayRestricted=false;
     // callbackRejected counts samples Chiaki was told failed (non-Annex-B payload only).
     uint64_t callbackRejected=0,packetReceived=0,packetLost=0;
     uint64_t transportErrors=0,assemblyErrors=0;
-    int64_t serverTargetBitrate=-1; // Raw upstream field; diagnostic opt-in only.
-    uint64_t qualityReports=0;
+    int64_t serverTargetBitrate=-1; // Bits per second, -1 until the first PS5 quality report.
     // Classified upstream log events (INFO is always captured
     // for classification; only the forwarder decides what leaves the process).
     uint64_t infos=0,fecSuccess=0,fecFailed=0,idrRetries=0,missingReferenceFrames=0,corruptFrameReports=0;

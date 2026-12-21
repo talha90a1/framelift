@@ -10,6 +10,8 @@ Code from the following projects has been modified for Framelift since November 
 | --- | --- | --- |
 | Veyra | [Likely7/Veyra-NRVideo](https://github.com/Likely7/Veyra-NRVideo) | GPL-3.0-only ([license](licenses/GPL-3.0-Veyra.txt)); chiaki patches retain AGPL-3.0-only with the OpenSSL exception |
 | PushFPS | [DosukaSOL/PushFPS](https://github.com/DosukaSOL/PushFPS) (modified from Veyra) | GPL-3.0-or-later. Copyright (C) 2026 DosukaSOL and the PushFPS contributors. |
+| P5M for Mac | [beecrepaldi-afk/P5M-mac](https://github.com/beecrepaldi-afk/P5M-mac) | Stream bandwidth negotiation adapted under AGPL-3.0-only with the OpenSSL exception. |
+| chiaki-ng-framegen | [takefy-dev/chiaki-ng-framegen](https://github.com/takefy-dev/chiaki-ng-framegen) | Adaptive video packet timing adapted under AGPL-3.0-only with the OpenSSL exception. |
 | P5M | [beecrepaldi-afk/P5M](https://github.com/beecrepaldi-afk/P5M) | AGPL-3.0. The chiaki-ng patches use AGPL-3.0-only with the OpenSSL exception. |
 
 ## Controller pairing models

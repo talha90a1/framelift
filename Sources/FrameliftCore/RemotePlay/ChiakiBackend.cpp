@@ -107,10 +107,10 @@ struct ChiakiBackend::Impl {
     bool initialized=false,opusInitialized=false;
     std::atomic<bool> active=false,started=false,connected=false;
     std::atomic<std::uint64_t> warnings=0,errors=0,videoCallbacks=0,audioCallbacks=0;
+    std::atomic<bool> displayRestricted=false;
     std::atomic<int> quitReason=0,apiError=0;
     std::atomic<uint64_t> callbackRejected=0,transportErrors=0,assemblyErrors=0;
     std::atomic<int64_t> serverTargetBitrate=-1;
-    std::atomic<uint64_t> qualityReports=0;
     // Framelift diagnostics (see NativeSnapshot).
     std::atomic<uint64_t> infos=0,fecSuccess=0,fecFailed=0,idrRetries=0,missingReferenceFrames=0,corruptFrameReports=0;
     std::atomic<uint64_t> metadataFramesLost=0,metadataRecoveredFrames=0,videoBytes=0;
@@ -130,11 +130,6 @@ struct ChiakiBackend::Impl {
 
     static void logCallback(ChiakiLogLevel level,const char* message,void* user) noexcept {
         auto& self=*static_cast<Impl*>(user);
-        if(message&&level==CHIAKI_LOG_VERBOSE){
-            int target=-1;
-            if(std::sscanf(message,"StreamConnection received connection quality: target_bitrate=%d,",&target)==1&&target>=0){self.serverTargetBitrate=target;++self.qualityReports;}
-        }
-        // Raw upstream log strings/hexdumps may contain keys. Do not forward them.
         if(level==CHIAKI_LOG_ERROR)++self.errors;
         if(level==CHIAKI_LOG_WARNING)++self.warnings;
         if(level==CHIAKI_LOG_INFO)++self.infos;
@@ -149,7 +144,6 @@ struct ChiakiBackend::Impl {
             else if(text.starts_with("Detected missing or corrupt frame"))++self.corruptFrameReports;
         }
         forwardChiakiLog(static_cast<int>(level),message); // forwarder redacts
-        // Classify in memory; no upstream strings or hexdumps leave this callback.
         if(message&&(level==CHIAKI_LOG_ERROR||level==CHIAKI_LOG_WARNING)){
             const std::string_view text=message;
             if(text.find("Takion")!=text.npos||text.find("timeout")!=text.npos)++self.transportErrors;
@@ -168,29 +162,26 @@ struct ChiakiBackend::Impl {
             char line[96];std::snprintf(line,sizeof(line),"Framelift: streaming on Takion %d%s",int(stream.takion.version),
                 stream.takion_version_offered>=20?"":" (v20 not offered)");
             forwardChiakiLog(CHIAKI_LOG_INFO,line);
-            self.connected=true;self.token.connected();break;}
-        case CHIAKI_EVENT_LOGIN_PIN_REQUEST:self.token.loginPinRequired();break;
+            self.connected=true;self.token.connected();return;}
+        case CHIAKI_EVENT_ENCODER_TARGET:
+            self.serverTargetBitrate=event->encoder_target_bps;
+            return;
+        case CHIAKI_EVENT_LOGIN_PIN_REQUEST:self.token.loginPinRequired();return;
         case CHIAKI_EVENT_QUIT:
             // QUIT comes from the session thread after the stream connection ended.
-            if(self.session.stream_connection.takion_version_offered>=20&&self.videoCallbacks.load()==0)
+            if(!self.displayRestricted.load()&&self.session.stream_connection.takion_version_offered>=20&&self.videoCallbacks.load()==0)
                 markTakionV20Failed(self.host,"was offered but the session ended before any video");
             self.connected=false;self.quitReason=static_cast<int>(event->quit.reason);
             // A remote termination is not a successful decoded EOF.
-            self.token.failed(2000+static_cast<int>(event->quit.reason));break;
+            self.token.failed(2000+static_cast<int>(event->quit.reason));return;
         case CHIAKI_EVENT_RUMBLE:{std::lock_guard lock(self.feedbackMutex);self.feedback.rumble=true;self.feedback.left=event->rumble.left;self.feedback.right=event->rumble.right;break;}
         case CHIAKI_EVENT_TRIGGER_EFFECTS:{std::lock_guard lock(self.feedbackMutex);auto& f=self.feedback;f.triggers=true;f.leftTrigger[0]=event->trigger_effects.type_left;f.rightTrigger[0]=event->trigger_effects.type_right;std::copy_n(event->trigger_effects.left,10,f.leftTrigger.begin()+1);std::copy_n(event->trigger_effects.right,10,f.rightTrigger.begin()+1);break;}
         case CHIAKI_EVENT_MOTION_RESET:{std::lock_guard lock(self.feedbackMutex);self.feedback.motionReset=true;break;}
         case CHIAKI_EVENT_HAPTIC_INTENSITY:{std::lock_guard lock(self.feedbackMutex);self.feedback.hapticIntensityChanged=true;self.feedback.hapticIntensity=uint8_t(event->intensity);break;}
         case CHIAKI_EVENT_TRIGGER_INTENSITY:{std::lock_guard lock(self.feedbackMutex);self.feedback.triggerIntensityChanged=true;self.feedback.triggerIntensity=uint8_t(event->intensity);break;}
-        default:return; // No mic, standby or keyboard side effects.
+        default:return;
         }
-        // Framelift: rumble/trigger/motion feedback wakes the session owner.
-        switch(event->type){
-        case CHIAKI_EVENT_RUMBLE:case CHIAKI_EVENT_TRIGGER_EFFECTS:case CHIAKI_EVENT_MOTION_RESET:
-        case CHIAKI_EVENT_HAPTIC_INTENSITY:case CHIAKI_EVENT_TRIGGER_INTENSITY:self.token.wake();break;
-        default:break;
-
-        }
+        self.token.wake();
     }
     static void hapticsCallback(uint8_t* data,size_t size,void* user)noexcept{
         auto& self=*static_cast<Impl*>(user);
@@ -280,7 +271,7 @@ BackendResult ChiakiBackend::start(const NativeConnectRequest& request,SessionIn
     chiaki_connect_video_profile_preset(&info.video_profile,
         request.video.height==720?CHIAKI_VIDEO_RESOLUTION_PRESET_720p:CHIAKI_VIDEO_RESOLUTION_PRESET_1080p,
         request.video.fps==30?CHIAKI_VIDEO_FPS_PRESET_30:CHIAKI_VIDEO_FPS_PRESET_60);
-    info.video_profile.codec=request.video.codec==Codec::H264?CHIAKI_CODEC_H264:request.video.codec==Codec::H265Hdr?CHIAKI_CODEC_H265_HDR:CHIAKI_CODEC_H265;
+    info.video_profile.codec=request.video.codec==Codec::H264?CHIAKI_CODEC_H264:CHIAKI_CODEC_H265;
     info.video_profile.bitrate=request.video.bitrateKbps;
     info.video_profile_auto_downgrade=false;info.enable_keyboard=false;info.enable_dualsense=true;
     info.auto_regist=false;
@@ -295,6 +286,12 @@ BackendResult ChiakiBackend::start(const NativeConnectRequest& request,SessionIn
     ChiakiAudioSink sink{};chiaki_opus_decoder_get_sink(&s.opus,&sink);chiaki_session_set_audio_sink(&s.session,&sink);
     ChiakiAudioSink hapticSink{};hapticSink.user=&s;hapticSink.frame_cb=Impl::hapticsCallback;
     chiaki_session_set_haptics_sink(&s.session,&hapticSink);
+    ChiakiCtrlDisplaySink display{};
+    display.user = &s;
+    display.cantdisplay_cb = [](void *user, bool restricted) {
+        static_cast<Impl *>(user)->displayRestricted.store(restricted);
+    };
+    chiaki_session_ctrl_set_display_sink(&s.session, &display);
     chiaki_session_set_event_cb(&s.session,Impl::eventCallback,&s);
     chiaki_session_set_veyra_video_sample_cb(&s.session,Impl::videoCallback,&s);
     s.active=true;
@@ -420,8 +417,9 @@ NativeSnapshot ChiakiBackend::snapshot()const{
     if(!p_)return {};
     auto& s=*p_;
     NativeSnapshot out{s.connected.load(),s.warnings.load(),s.errors.load(),s.videoCallbacks.load(),s.audioCallbacks.load(),s.quitReason.load(),s.apiError.load()};
+    out.displayRestricted = s.displayRestricted.load();
     out.callbackRejected=s.callbackRejected;out.transportErrors=s.transportErrors;out.assemblyErrors=s.assemblyErrors;
-    out.serverTargetBitrate=s.serverTargetBitrate;out.qualityReports=s.qualityReports;
+    out.serverTargetBitrate=s.serverTargetBitrate;
     out.infos=s.infos;out.fecSuccess=s.fecSuccess;out.fecFailed=s.fecFailed;out.idrRetries=s.idrRetries;
     out.missingReferenceFrames=s.missingReferenceFrames;out.corruptFrameReports=s.corruptFrameReports;
     out.metadataFramesLost=s.metadataFramesLost;out.metadataRecoveredFrames=s.metadataRecoveredFrames;out.videoBytes=s.videoBytes;

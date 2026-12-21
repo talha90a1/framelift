@@ -80,7 +80,7 @@ typedef struct VRControllerState {
 } VRControllerState;
 
 typedef struct VRStats {
-    bool connected;
+    bool connected, display_restricted;
     uint64_t video_units, audio_blocks, packets_received, packets_lost;
     uint64_t warnings, errors, idr_requests;
     int32_t last_quit_reason;
@@ -171,8 +171,7 @@ typedef struct VRDiagnostics {
     uint64_t transport_errors, assembly_errors;          // classified warning/error lines
     uint64_t fec_success, fec_failed, idr_retries, missing_reference_frames, corrupt_frame_reports;
     uint64_t metadata_frames_lost, metadata_recovered_frames, chiaki_video_bytes;
-    int64_t server_target_bitrate;                       // -1 until reported (needs VERBOSE logs)
-    uint64_t quality_reports;
+    int64_t server_target_bitrate;                       // Bits per second, -1 until reported
 
     // Delivery thread (Chiaki callback -> C callback), trailing 256 samples, milliseconds
     uint64_t delivered_video_units, delivered_config_units, delivered_audio_blocks, idr_sent;
