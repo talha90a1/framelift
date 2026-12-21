@@ -107,11 +107,9 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         pacer.nominalInterval = 1 / max(1, effectiveFPS)
         if let d = view.display { displayHz = d.refreshHz }
         view.client = self
-        // The link runs at the panel's own rate; the pacer places output on that grid.
-        DispatchQueue.main.async { view.preferSixtyHz = false }
         perform {
             self.pacer.reset()
-            self.rebuildBackends()
+            self.prepareBackends()
             self.view.sharpness = Float(settings.sharpness)
             self.view.upscaler = settings.upscaler
         }
@@ -125,18 +123,12 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     func update(settings new: StreamSettings) {
         perform {
-            let old = self.settings
+            let oldUpscaler = self.settings.upscaler
             self.settings = new
             self.view.sharpness = Float(new.sharpness)
             self.view.upscaler = new.upscaler
-            if old.upscaler != new.upscaler {
+            if oldUpscaler != new.upscaler {
                 self.mlUpscaler = new.upscaler == .appleML ? AppleMLUpscaler() : nil
-            }
-            if old.width != new.width || old.height != new.height || old.streamFPS != new.streamFPS || old.codec != new.codec {
-                self.rebuildBackends()
-            }
-            if old.streamFPS != new.streamFPS || old.width != new.width || old.height != new.height {
-                self.resetFrameCadence()
             }
         }
     }
@@ -166,12 +158,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     // MARK: Backends
 
-    private func rebuildBackends() {
-        blender = nil
-        reticleProtection = nil
-        llfi = nil
-        interpSamples = 0
-        pacer.reset()
+    private func prepareBackends() {
         if internet && settings.streamFPS >= 50 {
             setGate("real frames (60 fps Internet Play)")
             return
@@ -180,7 +167,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         blender = try? FrameBlender(context: ctx)
         reticleProtection = try? ReticleProtection(context: ctx)
         if AppleLLFIInterpolator.isSupported {
-            let l = AppleLLFIInterpolator(keepWarm: settings.keepLLFIWarm)
+            let l = AppleLLFIInterpolator()
             l.prepare(width: Int(settings.width), height: Int(settings.height))
             llfi = l
         }
@@ -189,7 +176,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     private func displayAllowsGeneration() -> Bool {
         if effectiveFPS >= 50 {
-            setGate("real frames (noGeneration60: 60 fps source)")
+            setGate("real frames (60 fps source)")
             return false
         }
         if 2 * displayHz < 3 * effectiveFPS - 0.5 {
@@ -663,29 +650,45 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
     }
 
-    private var activeNotice: HUDLine? {
-        guard let notice, CACurrentMediaTime() < notice.until else { return nil }
-        return HUDLine(text: notice.text)
+    private var recordingStart: Double?
+
+    func setRecording(_ active: Bool) {
+        perform {
+            self.recordingStart = active ? CACurrentMediaTime() : nil
+            self.refreshHUD()
+        }
+    }
+
+    private var statusLines: [HUDLine] {
+        var lines: [HUDLine] = []
+        let now = CACurrentMediaTime()
+        if let recordingStart {
+            lines.append(.recording(elapsed: now - recordingStart))
+        }
+        if let notice, now < notice.until { lines.append(HUDLine(text: notice.text)) }
+        return lines
+    }
+
+    private func showStatusOnly() {
+        let lines = statusLines
+        view.setHUD(lines.isEmpty ? nil : lines)
     }
 
     private func refreshHUD() {
-        if let s = lastHUD { updateHUD(s, refresh: lastHUDRefresh) } else if !showFPSCounter { view.setHUD(activeNotice.map { [$0] }) }
+        if let s = lastHUD { updateHUD(s, refresh: lastHUDRefresh) } else { showStatusOnly() }
     }
 
     private func updateHUD(_ s: Stats.Snapshot, refresh: Double) {
         lastHUD = s
         lastHUDRefresh = refresh
-        guard showFPSCounter else { view.setHUD(activeNotice.map { [$0] }); return }
+        guard showFPSCounter else { showStatusOnly(); return }
         let shown = Int(s.displayed.rounded()), gen = Int(s.generated.rounded()), real = shown - gen
         let hz = refresh > 0 ? 1 / refresh : 0
-        // Expected output: (generated + 1) x source fps while generating (60 or 120), capped by the panel.
-        let expected = gateReason.contains("Metal") ? min(hz.rounded(), 2 * effectiveFPS.rounded()) : 60
-        // Red only after two consecutive 1-second readings off target (window edges make a
-        // single reading of 59 or 61 common even when nothing is wrong).
+        // Two readings avoid flagging an isolated 59 or 61 at a sampling boundary.
         let now = CACurrentMediaTime()
         if now - hudReadingTime >= 1 {
             hudReadingTime = now
-            let off = s.displayed < expected - 2 || (abs(hz - expected) < 1 && shown != Int(expected))
+            let off = s.displayed < 58 || (abs(hz - 60) < 1 && shown != 60)
             hudOffStreak = off ? hudOffStreak + 1 : 0
         }
         let red = hudOffStreak >= 2
@@ -693,9 +696,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         let backend: String
         if gateReason.hasPrefix("Apple ML") {
             backend = "Apple ML"
-        } else if gateReason.contains("Metal") {
-            backend = "Metal"
-        } else if gateReason.contains("noGeneration60") {
+        } else if gateReason.contains("60 fps") {
             backend = "real 60"
         } else {
             backend = "none"
@@ -704,7 +705,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         var lines = [
             HUDLine(text: "\(fps) FPS  \(real) real + \(gen) gen  \(backend)", red: red ? 0..<fps.count : nil),
             HUDLine(text: "Mac video \(Int(s.latencyP50.rounded())) ms  ML \(Int(s.interpP50.rounded())) ms"),
-            HUDLine(text: String(format: "%.0f Mbps  lost %llu", net.bitrateKbps / 1000, net.packetsLost)),
+            HUDLine.network(receivedKbps: net.bitrateKbps, targetBps: net.targetBitrateBps, lost: net.packetsLost),
         ]
         if let p95 = s.presentation.p95Ms, let maximum = s.presentation.maximumMs {
             lines.append(HUDLine(text: String(format: "Submit %.0f  gaps p95 %.1f max %.1f ms", s.submitted, p95, maximum)))
@@ -723,7 +724,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             lines.append(HUDLine(text: "Generation missing deadlines"))
         }
         if let probe = LatencyProbe.status.text { lines.append(HUDLine(text: probe)) }
-        if let notice = activeNotice { lines.append(notice) }
+        lines += statusLines
         view.setHUD(lines)
     }
 

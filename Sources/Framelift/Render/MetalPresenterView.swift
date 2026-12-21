@@ -100,8 +100,6 @@ final class MetalPresenterView: NSView {
     let renderThread = RenderThread()
 
     private(set) var metalLayer: CAMetalLayer!
-    /// Pin the link at 60 Hz on 120 Hz screens.
-    var preferSixtyHz = false { didSet { if oldValue != preferSixtyHz, window != nil { rebuildDisplayLink() } } }
     private var context: RenderContext?
     /// Final-present encoder (YUV->RGB, upscale, HUD). Render thread.
     private(set) var presentEncoder: PresentEncoder?
@@ -320,19 +318,13 @@ final class MetalPresenterView: NSView {
             _refreshCapability = capability
         }
         Diagnostics.shared.event("render: refresh \(screen.localizedName) \(capability.summary) -> fixed vsync pacing")
-        var maxRate = Float(screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : Int(hz.rounded()))
-        var effectiveHz = hz
-        let multipleOf60 = (hz / 60).rounded()
-        if preferSixtyHz && maxRate >= 119 && abs(multipleOf60 - hz / 60) < 0.02 {
-            maxRate = 60
-            effectiveHz = hz / multipleOf60
-        }
+        let maxRate = Float(screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : Int(hz.rounded()))
         let rateRange = CAFrameRateRange(minimum: maxRate, maximum: maxRate, preferred: maxRate)
         let link = displayLink(target: self, selector: #selector(viewLinkFired(_:)))
         link.preferredFrameRateRange = rateRange
         viewLink = link
         renderThread.addDisplayLink { link.add(to: $0, forMode: .default) }
-        stateLock.withLock { _screenRefresh = 1 / effectiveHz }
+        stateLock.withLock { _screenRefresh = 1 / hz }
         lastTarget = 0
         measuredRefresh = 0
         client?.presenterScreenChanged(self, display: info)

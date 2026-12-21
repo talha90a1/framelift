@@ -3,10 +3,18 @@ import Testing
 @testable import Framelift
 
 struct HUDTextTests {
+    @Test func recordingAndNetworkLabels() {
+        let timer = HUDLine.recording(elapsed: 3662.9)
+        #expect(timer.text == "REC 01:01:02")
+        #expect(timer.red == 0..<3)
+        #expect(HUDLine.network(receivedKbps: 32000, targetBps: -1, lost: 0).text == "32 Mbps  lost 0")
+        #expect(HUDLine.network(receivedKbps: 32000, targetBps: 120000000, lost: 3).text == "32  PS5 target 120 Mbps  lost 3")
+    }
+
     @Test func diagnosticLabelsHaveNoMissingGlyphs() {
         let labels = ["60 FPS  30 real + 30 gen  Apple ML", "Mac video 12 ms  ML 12 ms", "30 Mbps  lost 0",
                       "armed: press Options (pause menu) ~10×", "round trip 20 ms (median 18 of 3) + screen 12 ≈ 30 ms",
-                      "Recording started", "Screenshot saved", "Saved 2026-11-25T14-14-08Z_BFE443.mp4"]
+                      "REC 01:01:02", "PS5 screen unavailable. Return to the game.", "PS5 target 120 Mbps", "Screenshot saved", "Saved 2026-11-25T14-14-08Z_BFE443.mp4"]
         let image = HUDText.rasterized(labels.map { HUDLine(text: $0) })
         for (row, text) in labels.enumerated() {
             for (column, character) in text.enumerated() where character != " " {

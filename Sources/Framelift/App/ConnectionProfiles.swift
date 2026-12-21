@@ -34,8 +34,6 @@ enum ConnectionProfile: String, Codable, CaseIterable, Identifiable {
         result.bitrateKbps = recommendedBitrate
         result.codec = .hevc
         result.protectSubtitles = true
-        result.keepStaticOverlays = false
-        result.blendFallback = false
         return result
     }
 }

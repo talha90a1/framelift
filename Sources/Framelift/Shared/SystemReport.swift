@@ -57,7 +57,7 @@ enum SystemReport {
         [
             "stream \(s.width)x\(s.height)@\(s.streamFPS) bitrate=\(s.bitrateKbps)kbps codec=\(s.codec.label)",
             "display target=\(s.targetDisplayID.map(String.init) ?? "window's screen") fullscreen=\(s.fullscreen)",
-            "frame generation enabled=always subtitles=\(s.protectSubtitles) keepWarm=\(s.keepLLFIWarm) keepStatic=\(s.keepStaticOverlays) blendFallback=\(s.blendFallback) sceneCutFallback=\(s.sceneCutFallback) buffers=\(DisplayBuffering.stored(defaults).drawableCount)",
+            "frame generation enabled=always subtitles=\(s.protectSubtitles) sceneCutFallback=\(s.sceneCutFallback) buffers=\(DisplayBuffering.stored(defaults).drawableCount)",
             "touchpad=\(TouchpadMode.stored(defaults).rawValue) overlay=\(s.showOverlay) debugLogs=\(DebugLogs.stored(defaults))",
         ]
     }

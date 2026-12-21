@@ -83,7 +83,6 @@ struct StreamSettings: Codable, Equatable, Sendable {
     /// Stream preset requested from the PS5. 30 for 30 fps games (no duplicate frames), interpolated to 60.
     var streamFPS: UInt32 = 30
     var bitrateKbps: UInt32 = 15000
-    // HEVC: sharper at the same bitrate.
     var codec: VideoCodecKind = .hevc
     /// CGDirectDisplayID of the screen to play on (TV over HDMI or built-in). nil = screen of the main window.
     var targetDisplayID: UInt32?
@@ -92,24 +91,12 @@ struct StreamSettings: Codable, Equatable, Sendable {
     var sceneCutFallback: Bool = true
     /// Performance overlay (Cmd+Shift+O).
     var showOverlay: Bool = false
-    /// Sampled at stream start.
-    var keepLLFIWarm: Bool = true
     var protectSubtitles: Bool = true
     var reticleInputProtection: Bool = false
     var hudRegions: [HUDRegion] = []
     var audioOffsetMs: Double = 0
-    /// Copy pixels that don't move between the real frames (subtitles, HUD) into the generated frame.
-    var keepStaticOverlays: Bool = false
-    /// 50/50 blend shown when Apple's frame misses its deadline; off repeats the real frame instead.
-    var blendFallback: Bool = false
     var sharpness: Double = StreamSettingsLimits.defaultSharpness
     var upscaler: Upscaler = .sharp
-
-    enum CodingKeys: String, CodingKey {
-        case width, height, streamFPS, bitrateKbps, codec, targetDisplayID, fullscreen, sceneCutFallback
-        case showOverlay, keepLLFIWarm, keepStaticOverlays, blendFallback, sharpness, upscaler
-        case protectSubtitles, hudRegions, audioOffsetMs, reticleInputProtection
-    }
 }
 
 extension StreamSettings {
@@ -126,15 +113,12 @@ extension StreamSettings {
         fullscreen = try c.decodeIfPresent(Bool.self, forKey: .fullscreen) ?? fullscreen
         sceneCutFallback = try c.decodeIfPresent(Bool.self, forKey: .sceneCutFallback) ?? sceneCutFallback
         showOverlay = try c.decodeIfPresent(Bool.self, forKey: .showOverlay) ?? showOverlay
-        keepLLFIWarm = try c.decodeIfPresent(Bool.self, forKey: .keepLLFIWarm) ?? keepLLFIWarm
         protectSubtitles = try c.decodeIfPresent(Bool.self, forKey: .protectSubtitles) ?? protectSubtitles
         reticleInputProtection = try c.decodeIfPresent(Bool.self, forKey: .reticleInputProtection) ?? reticleInputProtection
         if let regions = try? c.decode([HUDRegion].self, forKey: .hudRegions) {
             hudRegions = Array(regions.lazy.filter { $0.box != nil }.prefix(HUDRegion.limit))
         }
         audioOffsetMs = try c.decodeIfPresent(Double.self, forKey: .audioOffsetMs) ?? audioOffsetMs
-        keepStaticOverlays = try c.decodeIfPresent(Bool.self, forKey: .keepStaticOverlays) ?? keepStaticOverlays
-        blendFallback = try c.decodeIfPresent(Bool.self, forKey: .blendFallback) ?? blendFallback
         sharpness = try c.decodeIfPresent(Double.self, forKey: .sharpness) ?? sharpness
         upscaler = (try? c.decodeIfPresent(Upscaler.self, forKey: .upscaler)) ?? upscaler
     }
@@ -258,6 +242,7 @@ final class Telemetry: @unchecked Sendable {
         var fallbackFrames: UInt64 = 0
         var packetsLost: UInt64 = 0
         var bitrateKbps: Double = 0
+        var targetBitrateBps: Int64 = -1
         var interpolationBackend: String = "off"
     }
 

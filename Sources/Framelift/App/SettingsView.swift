@@ -75,7 +75,7 @@ struct SettingsView: View {
             Section("60 fps output") {
                 LabeledContent("Frame generation", value: AppleLLFIInterpolator.isSupported ? "Apple ML" : "Unavailable")
                 Picker("Game preset", selection: presetBinding) {
-                    ForEach(Self.presets) { Text($0.title).tag($0) }
+                    ForEach(StreamPreset.allCases) { Text($0.title).tag($0) }
                 }
                 LabeledContent("Maximum bitrate") {
                     HStack {
@@ -83,6 +83,9 @@ struct SettingsView: View {
                             .accessibilityLabel("Maximum bitrate in megabits per second")
                         Text("\(model.settings.bitrateKbps / 1000) Mbps").monospacedDigit().frame(width: 72, alignment: .trailing)
                     }
+                }
+                if model.settings.bitrateKbps > 100_000 {
+                    Text("Experimental high bitrate. Use a fast wired connection. Lower the limit if playback stalls.").settingsHelp()
                 }
                 if model.coordinator.isActive { Text("Reconnect to apply stream changes.").settingsHelp() }
             }
@@ -221,11 +224,9 @@ struct SettingsView: View {
     }
 
     private var bitrateRange: ClosedRange<Double> {
-        let limits = StreamSettingsLimits.bitrateRangeKbps
+        let limits = StreamSettingsLimits.bitrateRangeKbps(fps: model.settings.streamFPS)
         return Double(limits.lowerBound) / 1000...Double(limits.upperBound) / 1000
     }
-
-    private static let presets: [StreamPreset] = [.p1080fps30, .p1080fps60, .p720fps30, .p720fps60]
 
     private var presetBinding: Binding<StreamPreset> {
         Binding {

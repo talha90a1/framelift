@@ -203,7 +203,7 @@ final class AppModel: ObservableObject {
         saved.lastSettings = settings
         consoles.update(saved)
         let account = psn
-        coordinator.start(.console(saved, credentials), settings: effectiveSettings) {
+        coordinator.start(saved, credentials: credentials, settings: effectiveSettings) {
             InternetConnection(accessToken: try await account.accessToken(for: credentials.accountID), deviceID: uid)
         }
     }
@@ -327,7 +327,7 @@ final class AppModel: ObservableObject {
         remembered.lastSettings = settings
         consoles.update(remembered)
         let stream = effectiveSettings
-        coordinator.start(.console(remembered, credentials), settings: stream)
+        coordinator.start(remembered, credentials: credentials, settings: stream)
     }
 
     /// Settings with a stale target display (TV unplugged) mapped to "this window's display".

@@ -1,12 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Tiny built-in 5x7 bitmap font rendered into an rg8 texture for the in-frame FPS HUD
 // (r = coverage, g = red). Rebuilt only when the text changes (the engine updates it <= 4x/s).
+import Foundation
 import Metal
 
 struct HUDLine {
     var text: String
     /// Character range drawn in red (e.g. the displayed-fps number).
     var red: Range<Int>? = nil
+
+    static func recording(elapsed: Double) -> Self {
+        let seconds = max(0, Int(elapsed))
+        return Self(text: String(format: "REC %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60), red: 0..<3)
+    }
+
+    static func network(receivedKbps: Double, targetBps: Int64, lost: UInt64) -> Self {
+        let target = targetBps > 0 ? String(format: "  PS5 target %.0f", Double(targetBps) / 1_000_000) : ""
+        return Self(text: String(format: "%.0f", receivedKbps / 1000) + target + " Mbps  lost \(lost)")
+    }
 }
 
 final class HUDText {
