@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Paired consoles: the list and the PSN account id in UserDefaults, pairing keys in owner-only files under Application Support.
 import Combine
 import Foundation
 
@@ -9,7 +8,6 @@ enum PairingStoreError: LocalizedError {
     var errorDescription: String? { "The pairing data is incomplete." }
 }
 
-/// Use from the main thread (it publishes to SwiftUI).
 final class ConsoleStore: ObservableObject {
     static let shared = ConsoleStore()
 
@@ -79,7 +77,6 @@ final class ConsoleStore: ObservableObject {
         persist()
     }
 
-    /// Remembered PSN account id (base64). Not secret, so it lives in UserDefaults.
     var psnAccountIDBase64: String? {
         get { defaults.string(forKey: accountKey) }
         set {
@@ -88,8 +85,6 @@ final class ConsoleStore: ObservableObject {
         }
     }
 
-    // MARK: - Private
-
     static func normalized(_ id: String) -> String { id.uppercased() }
 
     private func persist() {
@@ -97,7 +92,6 @@ final class ConsoleStore: ObservableObject {
         defaults.set(data, forKey: listKey)
     }
 
-    /// ~/Library/Application Support/Framelift/Consoles, readable only by this user.
     private static let keysDirectory: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Framelift/Consoles", isDirectory: true)

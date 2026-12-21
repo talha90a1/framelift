@@ -18,9 +18,7 @@ struct DiscoveryResult {
     std::mutex mutex;DiscoveryReport report;bool includePs4=false;
     static void logging(ChiakiLogLevel level,const char* message,void* user) noexcept {
         try {auto& out=*static_cast<DiscoveryResult*>(user);std::lock_guard lock(out.mutex);
-            // A failed sendto on one interface is logged as ERROR by chiaki; only forward it
-            // so discovery on the remaining interfaces still counts.
-            forwardChiakiLog(static_cast<int>(level),message); // forwarder redacts
+            forwardChiakiLog(static_cast<int>(level),message);
         }catch(...){}
     }
     static void receive(ChiakiDiscoveryHost* hosts,size_t count,void* user) noexcept {
@@ -46,7 +44,6 @@ std::vector<sockaddr_storage> broadcastTargets(){
         if(!(flags&IFF_UP)||!(flags&IFF_RUNNING)||!(flags&IFF_BROADCAST)||(flags&IFF_LOOPBACK)||(flags&IFF_POINTOPOINT))continue;
         const auto address=ntohl(reinterpret_cast<sockaddr_in*>(entry->ifa_addr)->sin_addr.s_addr);
         const auto mask=ntohl(reinterpret_cast<sockaddr_in*>(entry->ifa_netmask)->sin_addr.s_addr);
-        // Same filters as the Windows build: skip loopback, link-local, /31-/32 and empty prefixes.
         if((address>>24)==127||(address>>16)==0xa9fe||address==0||mask==0||(~mask)<3)continue;
         sockaddr_storage target{};auto* ipv4=reinterpret_cast<sockaddr_in*>(&target);
         ipv4->sin_len=sizeof(sockaddr_in);ipv4->sin_family=AF_INET;ipv4->sin_addr.s_addr=htonl(address|~mask);

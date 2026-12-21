@@ -46,14 +46,14 @@ struct LatencyProbeTests {
         probe.submit(frame(luma: 100, seq: 0, arrival: t0))
         probe.submit(frame(luma: 101, seq: 1, arrival: t0 + HostClock.ticks(seconds: 0.033)))
         var pressed = ControllerSnapshot(); pressed.buttons = [.options]
-        probe.send(pressed) // press stamped now
+        probe.send(pressed)
         let press = HostClock.now()
-        probe.submit(frame(luma: 102, seq: 2, arrival: press + HostClock.ticks(seconds: 0.040))) // small change: ignored
-        probe.submit(frame(luma: 30, seq: 3, arrival: press + HostClock.ticks(seconds: 0.080)))  // pause menu
+        probe.submit(frame(luma: 102, seq: 2, arrival: press + HostClock.ticks(seconds: 0.040)))
+        probe.submit(frame(luma: 30, seq: 3, arrival: press + HostClock.ticks(seconds: 0.080)))
         let text = status.text ?? ""
         #expect(text.contains("round trip"))
         #expect(text.contains("of 1"))
-        #expect(c.sent == 1 && f.got == 4) // everything still forwarded
+        #expect(c.sent == 1 && f.got == 4)
         #expect(!probe.toggle())
         #expect(status.text == nil)
     }

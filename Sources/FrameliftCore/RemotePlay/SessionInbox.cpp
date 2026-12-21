@@ -40,7 +40,6 @@ void SessionInbox::requestIdr(Generation g){auto& s=*shared_;std::lock_guard l(s
 VideoDelivery deliverChiakiVideo(const SessionInbox::Token& token,VideoSample sample) noexcept{
     const auto bytes=sample.payload.bytes();
     if(bytes.empty()||!inspectAnnexB(bytes,sample.codec).valid)return VideoDelivery::Malformed;
-    // Chiaki checks picture references and repairs recoverable gaps before this callback.
     sample.referencesValidated=true;
     return token.video(std::move(sample))?VideoDelivery::Queued:VideoDelivery::Discarded;
 }
@@ -58,7 +57,6 @@ bool SessionInbox::Token::video(VideoSample sample)const noexcept{
         if(sample.generation!=generation_)return false;
         if(sample.kind==SampleKind::AccessUnit){s->receivedBytes+=sample.payload.bytes().size();s->framesLost+=std::max(0,sample.framesLost);s->referenceRecoveryEvents+=sample.referenceRecovered?1:0;Shared::add(s->received,monotonic100ns(),double(sample.payload.bytes().size()));}
         const auto r=s->video.push(std::move(sample),monotonic100ns());accepted=r==PushStatus::Accepted||r==PushStatus::ConfigStored;}
-        // Wake even on WaitingForIdr: the owner must see the pending IDR request.
         s->wake();return accepted;
     }catch(...){failed(-1001);return false;}
 }
@@ -92,4 +90,4 @@ void SessionInbox::setWakeHook(WakeHook hook,void* user){
     s.wakeHook=hook;s.wakeUser=user;
 }
 SessionInbox::Status SessionInbox::status()const{auto& s=*shared_;std::lock_guard l(s.mutex);return {s.state,s.error,s.loginPinRequests};}
-} // namespace framelift::remoteplay
+}

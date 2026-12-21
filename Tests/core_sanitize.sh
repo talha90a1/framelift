@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds FrameliftCore + loopback session test + inbox stress under a sanitizer and runs both.
 # Usage: Tests/core_sanitize.sh asan|tsan [stress_seconds] [session_cycles]
 set -eu
 cd "$(dirname "$0")/.."

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Session log folders under ~/Library/Logs/Framelift: listing, newest-first order and retention.
 import Foundation
 
 enum LogFolders {
@@ -9,7 +8,6 @@ enum LogFolders {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Framelift", isDirectory: true)
     }
 
-    /// Names written by Diagnostics.beginSession: "<yyyy-MM-ddTHH-mm-ssZ>-<label>".
     private static let sessionPattern = try! NSRegularExpression(pattern: #"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-[A-Za-z0-9_-]+$"#)
     private static let logFiles = ["events.log", "frames.csv"]
 
@@ -22,17 +20,14 @@ enum LogFolders {
         sessionPattern.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
     }
 
-    /// Session names, newest first (the UTC stamp sorts lexicographically).
     static func newestFirst(_ names: [String]) -> [String] {
         names.filter(isSessionName).sorted(by: >)
     }
 
-    /// Session names beyond the newest `keep`; anything not named like a session is never returned.
     static func namesToDelete(_ names: [String], keep: Int = keepCount) -> [String] {
         Array(newestFirst(names).dropFirst(max(keep, 0)))
     }
 
-    /// Session folders (directories only) in `root`, newest first.
     static func sessionFolders(in root: URL = root) -> [URL] {
         newestFirst(directoryNames(in: root)).map { root.appendingPathComponent($0, isDirectory: true) }
     }

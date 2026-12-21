@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// FrameSink: decoded frames -> frame interpolation + scene-cut test -> FramePacer -> MetalPresenterView.
-// All mutable state lives on the view's render thread; submit() only hops onto it.
 import AppKit
 import CoreVideo
 import Foundation
@@ -14,9 +12,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private var reticleProtection: ReticleProtection?
     private let subtitles = SubtitleDetector()
     private let hud = HUDDetector()
-    // MARK: Public knobs (not in the frozen StreamSettings; wire from the app)
 
-    /// In-frame FPS/latency HUD (drawn in the Metal pass).
     var showFPSCounter: Bool {
         get { modeLock.withLock { _showFPS } }
         set {
@@ -28,8 +24,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     let telemetry: Telemetry
     let renderTelemetry: RenderTelemetry
 
-    // MARK: State (render thread)
-
     private let view: MetalPresenterView
     private let thread: RenderThread
     private let modeLock = NSLock()
@@ -37,8 +31,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private var settings: StreamSettings
     private let internet: Bool
     private let ctx: RenderContext?
-    /// Apple ML interpolation (VTFrameProcessor low-latency frame interpolation). Until its model
-    /// is ready, real frames are shown on display cadence.
     private var llfi: AppleLLFIInterpolator?
     private var mlUpscaler: AppleMLUpscaler?
     private var blender: FrameBlender?
@@ -50,7 +42,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private var watchdog = PresentationWatchdog()
 
     private enum Source: UInt8 {
-        // Raw values are the frames.csv backend column.
         case repeatReal = 4, appleML = 6
     }
 
@@ -75,19 +66,14 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         var timer: CFRunLoopTimer?
     }
     private var wait: Wait?
-    /// The last vsync's drawable when nothing was shown on it: something that becomes ready
-    /// before its commit deadline is still presented on that vsync (no fixed added delay).
     private var held: (target: Double, refresh: Double, deadline: Double, drawable: CAMetalDrawable?)?
 
-    // Duplicate-frame detection (a 60 fps stream carrying a 30 fps game).
     private var repeatedFrameCadence = RepeatedFrameCadence()
     private var effectiveFPS: Double = 30
-    /// Typical SAD between consecutive new frames (repeat detection threshold).
     private var newFrameSad: Double = 0.02
     private var lastThumbnail: LumaThumbnail?
 
     private let stats = Stats()
-    /// Display-link callback -> its target presentation time, ms (for the drops log line).
     private var linkLead = PercentileWindow(capacity: 120)
     private var interpSamples = 0
     private var lastTelemetryPush: Double = 0
@@ -133,8 +119,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
     }
 
-    // MARK: FrameSink
-
     func submit(_ frame: DecodedFrame) {
         perform { self.receive(frame) }
     }
@@ -155,8 +139,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             self.stats.resetPresentation()
         }
     }
-
-    // MARK: Backends
 
     private func prepareBackends() {
         if internet && settings.streamFPS >= 50 {
@@ -193,8 +175,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
     }
 
-    /// Watchdog transitions: log them, and on a resume forget everything learned while the glass
-    /// was not being reached (present lag, drains).
     private func handleWatchdog(
         _ t: PresentationWatchdog.Transition?, target: Double? = nil,
         refresh: Double = 0, drawable: CAMetalDrawable? = nil
@@ -208,8 +188,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 String(
                     format: "render: presentation stalled (%d presents committed, none on the glass for %.0f ms; %@)",
                     committed, duration * 1000, view.visibilitySummary))
-            // Start the pacer over and put the newest real frame up at once (it goes through
-            // the same layer, so it shows only if the window server takes presents again).
             epoch += 1
             cancelWait()
             held = nil
@@ -226,8 +204,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
     }
 
-    // MARK: Frame intake (render thread)
-
     private func receive(_ frame: DecodedFrame) {
         if frame.discontinuity { subtitles.reset(); hud.reset() }
         if settings.streamFPS >= 50 && !internet {
@@ -235,8 +211,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             let thumb = LumaThumbnail(frame.pixelBuffer)
             defer { lastThumbnail = thumb }
             if let thumb, let last = lastThumbnail {
-                // Repeats are not bit-identical after compression: compare with the scene's own
-                // frame-to-frame change (EMA of the clearly new frames), not a fixed tiny threshold.
                 let sad = thumb.sad(last)
                 let threshold = max(0.002, min(0.012, 0.3 * newFrameSad))
                 if sad > threshold { newFrameSad += (sad - newFrameSad) * 0.1 }
@@ -293,7 +267,7 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         let decoded = HostClock.seconds(frame.decodedHostTime > 0 ? frame.decodedHostTime : HostClock.now())
         pacer.frameArrived(id: id, decodedTime: decoded, generated: n)
         if generating && interp == nil && prev != nil {
-            pacer.noteFallback()  // discontinuity / size change / no backend: B repeats
+            pacer.noteFallback()
             Diagnostics.shared.setBackend(Source.repeatReal.rawValue, discontinuity: frame.discontinuity, sequence: frame.sequence)
         }
         if let interp, let prev {
@@ -352,7 +326,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 Diagnostics.shared.mark(.interpEnd, sequence: seq)
                 if !r.frames.isEmpty {
                     self.stats.noteInterpolation(ms: r.wallMs)
-                    // Budget after the first frames (pipeline compile, clocks).
                     self.interpSamples += 1
                 } else if let e = r.error {
                     Diagnostics.shared.event("render: \(interpolator.backendName) failed seq \(seq): \(e)")
@@ -393,7 +366,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     private func midArrived(id: UInt64, buffers: [CVPixelBuffer], anchor: Double?) {
         guard records[id]?.cut != true else { return }
-        // Late completions still teach the budget after their presentation slot has expired.
         if !buffers.isEmpty, interpSamples > 10, let anchor {
             pacer.noteReadyOffset(CACurrentMediaTime() - anchor)
         }
@@ -424,7 +396,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         return true
     }
 
-    /// Re-run the decision for the held vsync if its commit deadline is still ahead.
     private func latchHeld() {
         guard let h = held, wait == nil, CACurrentMediaTime() < h.deadline else { return }
         held = nil
@@ -438,19 +409,14 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         for id in records.keys where !live.contains(id) { records[id] = nil }
     }
 
-    // MARK: Display link (render thread)
-
     func presenter(_ view: MetalPresenterView, tick: DisplayTick) {
         let now = CACurrentMediaTime()
         linkLead.add((tick.targetTime - now) * 1000)
         if let w = wait {
-            // The deadline timer did not run before the next vsync: resolve it now.
             waitExpired(id: w.id)
         }
         held = nil
         handleWatchdog(watchdog.noteTick(at: now))
-        // Commit deadline for this vsync: just before the next callback (CAMetalDisplayLink runs
-        // several refreshes ahead of its target), and never later than target - commit lead.
         let deadline = min(tick.targetTime - pacer.commitLead, CACurrentMediaTime() + tick.refresh - 0.0015)
         if let stall = watchdog.check(now: now) {
             handleWatchdog(stall, target: tick.targetTime, refresh: tick.refresh, drawable: tick.drawable)
@@ -526,7 +492,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         wait = nil
     }
 
-    /// `first`: the pair's first generated frame (its glass time is the frames.csv mid column).
     private func present(
         _ buffer: CVPixelBuffer, upscaled: CVPixelBuffer? = nil, generated: Bool, first: Bool, frame: DecodedFrame,
         drawable: CAMetalDrawable?, target: Double, refresh: Double
@@ -542,7 +507,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
                 Diagnostics.shared.mark(generated ? .midPresented : .realPresented, sequence: seq, at: HostClock.ticks(seconds: presented))
             }
             stats.notePresented(at: presented, generated: generated, arrival: arrival)
-            // Glass time vs target lets the pacer see a backed-up present queue.
             if presented > 0 {
                 self?.onFramePresented?(buffer, frame.colourTags, presented)
                 if !generated { self?.onVideoPresented?(arrival, presented) }
@@ -558,15 +522,12 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
             let now = CACurrentMediaTime()
             stats.noteSubmitted(at: now)
             watchdog.noteCommitted(at: now)
-            // Handoff lag: frame arrival to handing it to the display.
             if !generated, arrival > 0 { stats.noteHandoff(ms: (now - arrival) * 1000) }
         } else {
             Diagnostics.signposter.endInterval("present", sp)
             stats.noteRenderFailed()
         }
     }
-
-    // MARK: Telemetry
 
     private func pushTelemetry(now: Double, refresh: Double) {
         guard now - lastTelemetryPush >= 0.25 else { return }
@@ -604,9 +565,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
     private var loggedDrops: (real: UInt64, unpresented: UInt64, failed: UInt64) = (0, 0, 0)
     private var lastDropLog: Double = 0
 
-    /// Event-log lines for pacer phase steps, queue drains and drops (render thread, <= 4x/s).
-    /// Drops are split (pacer evictions vs drawables the compositor dropped vs renders that got
-    /// no drawable) with the link's tick period and lead, at most every 5 s.
     private func logPhaseSteps(_ c: PacerCounters, snapshot s: Stats.Snapshot, now: Double) {
         let old = loggedCounters
         loggedCounters = c
@@ -633,8 +591,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         }
     }
 
-    // MARK: HUD (render thread; refreshed with telemetry, <= 4x/s)
-
     private var lastHUD: Stats.Snapshot?
     private var hudReadingTime: Double = 0
     private var hudOffStreak = 0
@@ -642,7 +598,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
     private var notice: (text: String, until: Double)?
 
-    /// A short message drawn in the HUD corner even when the overlay is off. Any thread.
     func showNotice(_ text: String, seconds: Double) {
         perform {
             self.notice = (text, CACurrentMediaTime() + seconds)
@@ -684,7 +639,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         guard showFPSCounter else { showStatusOnly(); return }
         let shown = Int(s.displayed.rounded()), gen = Int(s.generated.rounded()), real = shown - gen
         let hz = refresh > 0 ? 1 / refresh : 0
-        // Two readings avoid flagging an isolated 59 or 61 at a sampling boundary.
         let now = CACurrentMediaTime()
         if now - hudReadingTime >= 1 {
             hudReadingTime = now
@@ -728,7 +682,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         view.setHUD(lines)
     }
 
-    /// Counters fed from presented handlers (arbitrary threads) and the render thread.
     final class Stats: @unchecked Sendable {
         private let lock = NSLock()
         private var presented: [(time: Double, generated: Bool)] = []
@@ -740,7 +693,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
         private var interp = PercentileWindow(capacity: 120)
         private var unpresented: UInt64 = 0, renderFailed: UInt64 = 0
 
-        /// A present that got no drawable (or no command buffer) and was never committed.
         func noteRenderFailed() { lock.withLock { renderFailed += 1 } }
         func noteSubmitted(at time: Double) {
             lock.withLock {
@@ -779,7 +731,6 @@ final class PresentationEngine: FrameSink, PresenterClient, @unchecked Sendable 
 
         func snapshot(now: Double) -> Snapshot {
             lock.withLock {
-                // presentedTime lags the present call: count the last full second ending 50 ms ago.
                 let end = now - 0.05, start = end - 1
                 let window = presented.filter { $0.time > start && $0.time <= end }
                 return Snapshot(

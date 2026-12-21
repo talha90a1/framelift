@@ -37,7 +37,6 @@ struct DisplayRefreshMatchTests {
 
     @Test func onlyUsableModesAtTheSameResolution() {
         let current = mode(144, scale: 2)
-        // Other point size, other pixel size (not HiDPI), interlaced or not for the desktop: none qualify.
         let others = [mode(120, 1920, 1080, scale: 2), mode(120), mode(120, scale: 2, usable: false)]
         #expect(picked(current, others) == nil)
         #expect(picked(current, others + [mode(60, scale: 2)]) == 60)

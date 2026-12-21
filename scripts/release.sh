@@ -1,6 +1,5 @@
 #!/bin/zsh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Builds dist/Framelift-<version>-macOS-arm64.zip and its SHA-256.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
@@ -13,8 +12,7 @@ IDENTITY=$(security find-identity -p codesigning | awk '/"Framelift Release"/ { 
 FRAMELIFT_RELEASE_BUILD=1 FRAMELIFT_SIGN_IDENTITY="$IDENTITY" scripts/bundle_app.sh
 
 APP=dist/Framelift.app
-# Releases are built by GitHub Actions; a local build embeds the builder's home folder in compiler-made
-# path strings, so it is refused unless it runs on a CI runner.
+# Local compiler paths can expose the builder’s home directory.
 if [[ -z "${GITHUB_ACTIONS:-}" ]] && grep -rIaq -e "$HOME" -e "/Users/$USER/" "$APP"; then
   echo "error: the app contains paths from this Mac ($HOME); publish releases from GitHub Actions" >&2
   exit 1

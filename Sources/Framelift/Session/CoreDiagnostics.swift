@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Core (Veyra C++ + chiaki-ng) visibility: redacted chiaki log forwarding and the per-second
-// "core ..." line written to Diagnostics.shared while a session streams.
 import Foundation
 import FrameliftCore
 
 enum CoreDiagnostics {
-    /// Forwards redacted chiaki log lines (the core drops anything that could carry keys) into
-    /// Diagnostics events: warning+error, plus info while Diagnostics is enabled ("Debug logs").
-    /// Called at each session start.
     static func installLogForwarding() {
         let base = UInt32(VR_LOG_ERROR | VR_LOG_WARNING)
         vr_set_log_callback(logCallback, nil, Diagnostics.shared.enabled ? base | UInt32(VR_LOG_INFO) : base)
@@ -28,7 +23,6 @@ enum CoreDiagnostics {
 
     static func isStreaming(_ d: VRDiagnostics) -> Bool { d.valid && (d.session_state == 2 || d.session_state == 3) }
 
-    /// One compact line; deltas are the caller's job (counters here are cumulative).
     static func line(_ d: VRDiagnostics) -> String {
         String(
             format: "core st=%d rx=%.0ffps %.1fMbps pkt=%llu/%llu lost fec=%llu ok/%llu fail idr=%llu sent/%llu retry"

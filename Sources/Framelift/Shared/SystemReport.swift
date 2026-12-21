@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Plain-text system report (app, macOS, Mac, displays, network, controller, settings) for events.log and exports.
 import AppKit
 import CoreGraphics
 import Darwin
@@ -8,7 +7,6 @@ import CoreWLAN
 import SystemConfiguration
 
 enum SystemReport {
-    /// Main thread (NSScreen). The stream target is the chosen display, else the main window's screen.
     @MainActor
     static func make(settings: StreamSettings, controller: String?, controllerFeedback: String) -> String {
         let target =
@@ -52,7 +50,6 @@ enum SystemReport {
         ]
     }
 
-    /// Every user-facing setting; none of them is secret.
     static func settingsLines(_ s: StreamSettings, defaults: UserDefaults = .standard) -> [String] {
         [
             "stream \(s.width)x\(s.height)@\(s.streamFPS) bitrate=\(s.bitrateKbps)kbps codec=\(s.codec.label)",
@@ -72,8 +69,6 @@ enum SystemReport {
         return "\(screen.localizedName) id=\(id) \(kind) \(size) refresh \(RefreshCapability.of(screen).summary)\(marker)"
     }
 
-    /// How this Mac reaches the console: the local interface whose IPv4 subnet holds `host`.
-    /// A bridge interface is Internet Sharing (or Thunderbolt Bridge), i.e. a cable to the Mac.
     static func consoleLink(host: String) -> String {
         var target = in_addr()
         guard inet_pton(AF_INET, host, &target) == 1 else { return "unknown" }
@@ -114,7 +109,6 @@ enum SystemReport {
         return "\(type ?? "unknown") (\(bsd))"
     }
 
-    /// Kind of the interface carrying the default IPv4 route ("Wi-Fi (en0)"). Never the SSID or BSSID.
     static func primaryInterface() -> String {
         guard let store = SCDynamicStoreCreate(nil, "Framelift" as CFString, nil, nil),
             let global = SCDynamicStoreCopyValue(store, "State:/Network/Global/IPv4" as CFString) as? [String: Any],

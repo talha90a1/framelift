@@ -59,7 +59,6 @@ final class SubtitleDetector: @unchecked Sendable {
     }
 }
 
-// Require the same compact, outlined three-arm shape in both real frames.
 enum CrosshairDetector {
     static func regions(previous: CVPixelBuffer, current: CVPixelBuffer) -> [SIMD4<Float>] {
         let width = CVPixelBufferGetWidth(current), height = CVPixelBufferGetHeight(current)

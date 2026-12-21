@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// DualSense haptics over USB: channels 3/4 of the pad's 4-channel audio device drive the actuators.
-// The console's 3 kHz S16 is upsampled and played via an AUHAL unit bound to that device. Not verified on hardware.
 import AudioToolbox
 import CoreAudio
 import Foundation
@@ -63,7 +61,6 @@ final class USBHapticsRecovery: @unchecked Sendable {
 }
 
 final class DualSenseUSBHaptics: USBHapticsDevice, @unchecked Sendable {
-    /// ~100 ms of 3 kHz frames; older frames are dropped so latency stays bounded.
     static let ringFrames = 300
 
     private struct Ring {
@@ -90,7 +87,6 @@ final class DualSenseUSBHaptics: USBHapticsDevice, @unchecked Sendable {
     private let ring = OSAllocatedUnfairLock(initialState: Ring())
     private let step: Double
 
-    /// Nil when no DualSense audio device with 4+ output channels exists or the unit won't start.
     init?(log: (String) -> Void) {
         guard let (deviceID, channels, rate) = Self.findDevice() else {
             log("dualsense usb audio device not found; haptics as report rumble")
@@ -175,9 +171,6 @@ final class DualSenseUSBHaptics: USBHapticsDevice, @unchecked Sendable {
         return noErr
     }
 
-    // MARK: Device lookup
-
-    /// The USB audio device named "DualSense…" with at least 4 output channels.
     static func findDevice() -> (AudioDeviceID, channels: Int, rate: Double)? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)

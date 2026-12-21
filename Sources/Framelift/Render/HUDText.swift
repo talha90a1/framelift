@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Tiny built-in 5x7 bitmap font rendered into an rg8 texture for the in-frame FPS HUD
-// (r = coverage, g = red). Rebuilt only when the text changes (the engine updates it <= 4x/s).
 import Foundation
 import Metal
 
 struct HUDLine {
     var text: String
-    /// Character range drawn in red (e.g. the displayed-fps number).
     var red: Range<Int>? = nil
 
     static func recording(elapsed: Double) -> Self {
@@ -43,7 +40,6 @@ final class HUDText {
         guard let next = device.makeTexture(descriptor: descriptor) else { return }
         next.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
                      withBytes: image.pixels, bytesPerRow: image.width * 2)
-        // Submitted Metal frames retain their old texture until they finish reading it.
         texture = next
         lastLines = lines.map(\.text); lastRed = lines.map(\.red)
     }
@@ -74,7 +70,6 @@ final class HUDText {
         return Raster(width: w, height: h, pixels: pixels)
     }
 
-    // 5x7 glyphs, one byte per row, bit 4 = leftmost pixel.
     static let font: [Character: [UInt8]] = {
         let rows: [Character: [String]] = [
             " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],

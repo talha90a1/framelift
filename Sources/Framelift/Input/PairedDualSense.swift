@@ -63,7 +63,6 @@ struct PairedDualSense: Identifiable, Equatable, Sendable {
     }
 
     private static func unpair(_ device: IOBluetoothDevice) throws {
-        // Private method with no result. Confirm removal using isPaired().
         let selector = NSSelectorFromString("remove")
         guard let method = class_getInstanceMethod(type(of: device), selector),
             device.responds(to: selector),

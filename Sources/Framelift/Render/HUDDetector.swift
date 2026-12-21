@@ -111,7 +111,6 @@ final class HUDDetector: @unchecked Sendable {
                             }
                         }
                         guard stable * 10 >= total * 9 else { continue }
-                        // Include adjacent meter icons; the shader copies only stable pixels.
                         boxes.append(
                             SIMD4(
                                 max(0, left - height * 3), max(0, top.y - height),

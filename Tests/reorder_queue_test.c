@@ -38,7 +38,6 @@ static void in_order(unsigned bits, unsigned exp, uint64_t start)
 {
     ChiakiReorderQueue queue;
     init(&queue, bits, exp, start);
-    // Cross the 16-bit boundary more than twice, including an empty queue at zero.
     for(unsigned i = 0; i < 140000; i++)
     {
         uint64_t sequence = wire(bits, start + i);
@@ -58,7 +57,6 @@ static void reordered_burst(unsigned bits, unsigned exp, uint64_t start)
     unsigned drops = 0;
     chiaki_reorder_queue_set_drop_cb(&queue, dropped, &drops);
     const unsigned count = exp == 6 ? 50 : 400;
-    // The head is late. All later packets, including sequence zero, must survive.
     for(unsigned i = count; i > 0; i--)
         chiaki_reorder_queue_push(&queue, wire(bits, start + i), (void *)(uintptr_t)(i + 1));
     assert(drops == 0);
@@ -68,13 +66,13 @@ static void reordered_burst(unsigned bits, unsigned exp, uint64_t start)
     assert(chiaki_reorder_queue_peek(&queue, count, &sequence, &packet));
     assert(sequence == wire(bits, start + count));
     chiaki_reorder_queue_push(&queue, wire(bits, start + count), (void *)1);
-    assert(drops == 1); // Duplicate, not an eviction.
+    assert(drops == 1);
     chiaki_reorder_queue_push(&queue, start, (void *)1);
     for(unsigned i = 0; i <= count; i++)
         pull(&queue, wire(bits, start + i), i + 1);
     assert(chiaki_reorder_queue_count(&queue) == 0);
     chiaki_reorder_queue_push(&queue, start, (void *)1);
-    assert(drops == 2); // Already delivered.
+    assert(drops == 2);
     chiaki_reorder_queue_fini(&queue);
     assert(drops == 2);
 }

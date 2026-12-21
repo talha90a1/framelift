@@ -181,7 +181,7 @@ void uncheckedFrameGapsStillRequireAKeyframe() {
     CHECK(inbox.takeIdrRequest(monotonic100ns()));
     inbox.invalidate(); inbox.finishStop();
 }
-} // namespace
+}
 
 int main() {
     blockedVideoDoesNotBlockOwnerAndRetainsRecovery();

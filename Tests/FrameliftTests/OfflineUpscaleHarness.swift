@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Upscaler timing and pictures on a recorded stream (dev only). FRAMELIFT_CLIP + FRAMELIFT_UPSCALE_FRAME +
-// FRAMELIFT_OUT: GPU time of the sharp pass and MetalFX at 1440p and 4K, alone and while Apple ML
-// interpolates, and <out>/upscale-<method>-<height>.png.
 import CoreGraphics
 import CoreVideo
 import Foundation
@@ -11,7 +8,6 @@ import Testing
 @testable import Framelift
 
 @Suite struct OfflineUpscaleHarness {
-    // The decoded buffers are read-only while the benchmark runs.
     private struct InputPair: @unchecked Sendable {
         let previous: CVPixelBuffer
         let current: CVPixelBuffer
@@ -53,7 +49,6 @@ import Testing
                 for _ in 0..<5 { _ = try present() }
                 let alone = try (0..<60).map { _ in try present() }.sorted()
 
-                // Presents and interpolations at the same time, as in a stream.
                 let interpMs = Locked<[Double]>([])
                 let running = Locked(true)
                 let finished = DispatchSemaphore(value: 0)
@@ -91,7 +86,6 @@ import Testing
                 try Self.png(target, "\(out)/upscale-\(upscaler.rawValue)-\(h).png")
             }
         }
-        // Apple ML alone, for comparison.
         var alone: [Double] = []
         for _ in 0..<40 {
             let sem = DispatchSemaphore(value: 0)

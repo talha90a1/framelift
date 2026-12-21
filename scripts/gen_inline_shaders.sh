@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Regenerates Render/ShaderSources.swift (inline fallback) from Render/Shaders/*.metal.
 set -euo pipefail
 ROOT=${0:A:h}/..
 R=$ROOT/Sources/Framelift/Render

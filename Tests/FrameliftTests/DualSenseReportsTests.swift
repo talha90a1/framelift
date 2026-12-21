@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Byte layout of the DualSense output reports (Sources/Framelift/Input/DualSenseReports.swift).
 import Foundation
 import Testing
 @testable import Framelift
@@ -86,9 +85,9 @@ import Testing
         #expect(r.count == 78)
         #expect(r[0] == 0x31)
         #expect(r[2] == 0x10)
-        #expect(r[3] == 0x0C)        // valid0: right 0x04 | left 0x08
-        #expect(r[4] == 0)           // valid1 untouched
-        #expect(r[13] == 0x26)       // right first
+        #expect(r[3] == 0x0C)
+        #expect(r[4] == 0)
+        #expect(r[13] == 0x26)
         #expect(Array(r[14...23]) == right)
         #expect(r[24] == 0x21)
         #expect(Array(r[25...34]) == left)
@@ -116,8 +115,8 @@ import Testing
 
     @Test func powerSetupBluetoothOffsets() {
         let r = DualSenseReports.stateReport(DualSenseReports.powerSetupBlock(), transport: .bluetooth)
-        #expect(r[3] == 0)           // no rumble/trigger bits
-        #expect(r[4] == 0x62)        // power save 0x02 | low-pass 0x20 | motor power 0x40
+        #expect(r[3] == 0)
+        #expect(r[4] == 0x62)
         #expect(r[12] == 0)
         #expect(r[39] == 0)
         #expect(r[42] == 0x01)
@@ -127,8 +126,8 @@ import Testing
         let r = DualSenseReports.stateReport(DualSenseReports.rumbleBlock(left: 200, right: 50), transport: .bluetooth)
         #expect(r[3] == 0x02)
         #expect(r[41] == 0x04)
-        #expect(r[5] == 50)          // right motor
-        #expect(r[6] == 200)         // left motor
+        #expect(r[5] == 50)
+        #expect(r[6] == 200)
     }
 
     @Test func hapticsReportPacksOneBlock() {

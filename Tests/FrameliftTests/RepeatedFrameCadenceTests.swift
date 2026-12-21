@@ -35,7 +35,6 @@ struct RepeatedFrameCadenceTests {
             let discard = cadence.observe(nearRepeat: true)
             #expect(!discard)
         }
-        // Hysteresis: released once the repeats have mostly stopped.
         for _ in 0..<32 {
             let discard = cadence.observe(nearRepeat: false)
             #expect(!discard)

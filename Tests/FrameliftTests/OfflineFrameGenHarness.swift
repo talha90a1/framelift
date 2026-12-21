@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Offline check of frame generation on a recorded stream (dev only). Runs when FRAMELIFT_CLIP points to a
-// recording; FRAMELIFT_FRAMES lists frame indices k (each pair k, k+1 is interpolated); PNGs go to FRAMELIFT_OUT:
-// <k>-a-real.png, <k>-b-plain.png (Apple ML only), <k>-c-guard.png (with the subtitle/HUD guard), <k>-d-real.png.
 import CoreImage
 import CoreVideo
 import Foundation
@@ -98,7 +95,6 @@ import Testing
 
     enum HarnessError: Error { case ffmpeg }
 
-    /// Decodes `count` frames starting at index `from` with ffmpeg into IOSurface-backed 420v buffers.
     static func decode(clip: String, from: Int, count: Int, w: Int, h: Int) throws -> [CVPixelBuffer] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
@@ -148,8 +144,6 @@ import Testing
     }
 }
 
-/// Renders one recorded frame through the app's own Metal present shader into BGRA (dev only).
-/// FRAMELIFT_CLIP + FRAMELIFT_COLOUR_FRAME + FRAMELIFT_OUT -> <out>/present-<k>.bgra (1920x1080x4).
 @Suite struct OfflineColourHarness {
     @Test func renderThroughPresentShader() throws {
         let env = ProcessInfo.processInfo.environment
@@ -172,7 +166,6 @@ import Testing
     }
 }
 
-/// FRAMELIFT_SHARP_FRAME rendered at 4480x2520 per FRAMELIFT_SHARPNESS: <out>/sharp-<s>.png and edge strength.
 @Suite struct OfflineSharpnessHarness {
     @Test func renderSharpnessLevels() throws {
         let env = ProcessInfo.processInfo.environment

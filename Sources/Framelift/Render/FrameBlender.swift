@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Restores subtitles, crosshairs and stable HUD pixels in generated frames.
 import CoreVideo
 import Foundation
 import Metal

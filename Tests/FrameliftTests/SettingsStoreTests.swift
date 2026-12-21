@@ -4,7 +4,6 @@ import Testing
 @testable import Framelift
 
 struct SettingsStoreTests {
-    /// A private defaults domain per test so nothing touches the real app's preferences.
     private func makeStore() -> (SettingsStore, UserDefaults, String) {
         let suite = testDefaultsSuite()
         let defaults = UserDefaults(suiteName: suite)!
@@ -159,7 +158,6 @@ struct DefaultSettingsTests {
         #expect(DisplayBuffering.triple.drawableCount == 3)
     }
 
-    /// Debug logs off: a stream start writes nothing to ~/Library/Logs/Framelift.
     @Test func diagnosticsOffByDefault() {
         let d = Diagnostics()
         #expect(d.enabled == false)

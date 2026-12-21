@@ -39,7 +39,6 @@ final class SceneCutDetector: @unchecked Sendable {
         buffers = (0..<4).map { _ in context.device.makeBuffer(length: 16, options: .storageModeShared)! }
     }
 
-    /// Encodes the test into `cb`; `result()` is valid after the buffer completes.
     func encode(previous: CVPixelBuffer, current: CVPixelBuffer, into cb: MTLCommandBuffer) -> (() -> SceneCutResult)? {
         guard let (a, _, keepA) = ctx.yuvTextures(previous),
               let (b, _, keepB) = ctx.yuvTextures(current),
@@ -67,7 +66,6 @@ final class SceneCutDetector: @unchecked Sendable {
         }
     }
 
-    /// Standalone asynchronous test on the render queue.
     func detect(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping (SceneCutResult?) -> Void) {
         guard let cb = ctx.queue.makeCommandBuffer(), let read = encode(previous: previous, current: current, into: cb) else {
             completion(nil); return

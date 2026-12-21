@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Offline fixtures: no engine, microphone or console is started.
 #include "../Sources/FrameliftCore/Bridge.cpp"
 #include <chiaki/opusencoder.h>
 #include <latch>
@@ -24,7 +23,6 @@ int main() {
     VRSession session;
     vr_session_set_microphone(&session,true,1);
     std::array<int16_t,VR_MICROPHONE_SAMPLES> samples{};
-    // Hold the consumer idle while a complete 400 ms tap callback is queued.
     for(int i=0;i<40;++i){samples.fill(i);vr_session_submit_microphone(&session,samples.data(),samples.size());}
     CHECK(session.microphoneCount==40);
     for(int i=0;i<40;++i)CHECK(session.microphoneBlocks[i].front()==i);

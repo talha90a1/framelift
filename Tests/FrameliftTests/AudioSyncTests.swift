@@ -35,8 +35,6 @@ struct AudioSyncTests {
     @Test func recordedWiFiOutageDoesNotRatchetTheFloor() {
         var sync = AudioSync()
         for _ in 0..<5 { sync.observe(videoDelayMs: 70, outputLatencyMs: 0, offsetMs: 0) }
-        // Counter snapshots at 22, 42, 43, 44, 45 and 46 seconds in the 15:16:51 Wi-Fi run.
-        // The last three observations follow 146 ms and 541 ms delivery gaps.
         let observations: [(underruns: Int, recovery: Bool)] = [(1, false), (2, false), (3, false),
                                                                (5, true), (7, true), (8, true)]
         var previous = 0

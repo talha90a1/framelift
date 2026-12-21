@@ -18,7 +18,7 @@ NalInfo inspectAnnexB(std::span<const std::uint8_t> b,Codec codec) noexcept {
             type=b[h]&31u; if(type==0 || type>23)return {};
             out.hasPicture|=type>=1 && type<=5;out.idr|=type==5;out.hasConfig|=type==7 || type==8;
         }else{
-            if(h+1>=b.size() || (b[h+1]&7u)==0)return {}; // nuh_temporal_id_plus1 != 0
+            if(h+1>=b.size() || (b[h+1]&7u)==0)return {};
             type=(b[h]>>1)&63u;out.hasPicture|=type<=31;
             out.idr|=type==19||type==20;out.hasConfig|=type==32||type==33||type==34;
         }
@@ -26,4 +26,4 @@ NalInfo inspectAnnexB(std::span<const std::uint8_t> b,Codec codec) noexcept {
     }
     out.valid=any;return out;
 }
-} // namespace framelift::remoteplay
+}

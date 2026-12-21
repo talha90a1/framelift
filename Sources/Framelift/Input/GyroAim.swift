@@ -32,7 +32,6 @@ struct GyroAim: Equatable {
         let y = Double(state.gyro.x) * (invertY ? 1 : -1)
         let speed = hypot(x, y)
         guard speed.isFinite, speed > 0.02 else { return }
-        // Remove stationary sensor noise radially. Full deflection at about 120°/s at 1×.
         let gain = min(1, (speed - 0.02) * min(4, max(0.25, sensitivity)) / 2.08) * 32767 / speed
         func mix(_ stick: Int16, _ rate: Double) -> Int16 {
             Int16(clamping: Int(stick) + Int((rate * gain).rounded()))

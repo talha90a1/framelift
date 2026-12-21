@@ -89,7 +89,6 @@ struct FrameGenerationCheckTests {
         #expect(!AppleMLUpscaler().submit(source) { _ in Issue.record("Rejected input must not invoke the callback") })
     }
 
-    // Hosted macOS can advertise the scale but lack the paravirtual scaler needed to process frames.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["FRAMELIFT_CHECK_720P"] != nil, "Requires a recorded 720p clip on a physical Mac"))
     func videoToolboxUpscalesRecorded720pFrame() async throws {
         let clip = try #require(ProcessInfo.processInfo.environment["FRAMELIFT_CHECK_720P"])

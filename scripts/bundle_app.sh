@@ -1,6 +1,4 @@
 #!/bin/zsh
-# Builds Framelift in release mode and assembles an ad-hoc signed dist/Framelift.app.
-# Prereq: scripts/build_chiaki.sh has staged build/chiaki-dist.
 # Usage: scripts/bundle_app.sh [--debug] [--install]
 set -euo pipefail
 ROOT="${0:A:h:h}"
@@ -43,7 +41,6 @@ mkdir -p "$APP/Contents/Frameworks"
 ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
 rm -rf "$FRAMEWORK/Versions/B/XPCServices" "$FRAMEWORK/XPCServices"
 
-# chiaki and its deps are static archives; flag any dylib outside the OS that the app would need at runtime.
 NON_SYSTEM_LIBS=$(otool -L "$APP/Contents/MacOS/Framelift" | awk 'NR>1 {print $1}' | grep -vE '^(/System/|/usr/lib/|@rpath/libswift|@rpath/Sparkle.framework/)' || true)
 if [[ -n "$NON_SYSTEM_LIBS" ]]; then
   echo "warning: the app links non-system dylibs (it will only run on machines that have them):" >&2
@@ -60,7 +57,6 @@ codesign --force -s "$SIGN_ID" --entitlements Resources/Framelift.entitlements "
 codesign --verify --deep --strict "$APP"
 echo "signed with: ${SIGN_ID}"
 
-# --install: copy to /Applications (stable location; same signing identity keeps Keychain access).
 if [[ " $* " == *" --install "* ]]; then
   if pgrep -xq Framelift; then echo "Framelift is running; quit it, then re-run with --install" >&2; exit 1; fi
   rm -rf /Applications/Framelift.app   # replace, so files removed from the build do not linger

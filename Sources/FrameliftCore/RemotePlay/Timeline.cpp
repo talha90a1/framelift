@@ -9,4 +9,4 @@ Sequence16Extender::Result Sequence16Extender::observe(std::uint16_t n) noexcept
     if(extended_>std::numeric_limits<std::uint64_t>::max()-delta)return {};
     extended_+=delta;previous_=n;return {extended_,true,false,static_cast<std::uint32_t>(delta-1)};
 }
-} // namespace framelift::remoteplay
+}

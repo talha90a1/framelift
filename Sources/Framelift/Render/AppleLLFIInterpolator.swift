@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// "Apple ML interpolation": VideoToolbox low-latency frame interpolation (one mid frame per pair).
 import CoreMedia
 import CoreVideo
 import Foundation
 import VideoToolbox
 
 struct InterpolationResult: @unchecked Sendable {
-    /// The generated mid frame (t = 0.5), retaining the input bit depth; empty on failure.
     var frames: [CVPixelBuffer]
-    /// Wall time from the call to the completion, ms.
     var wallMs: Double
     var error: String?
 }
 
-/// VTFrameProcessor + VTLowLatencyFrameInterpolation. One request in flight at a
-/// time; a request while busy fails immediately (the pacer shows the real frame instead).
 final class AppleLLFIInterpolator: @unchecked Sendable {
     var backendName: String { "Apple ML interpolation" }
 
@@ -35,7 +30,6 @@ final class AppleLLFIInterpolator: @unchecked Sendable {
         }
 
         deinit {
-            // The last reference can go away on VideoToolbox's own callback queue.
             setupQueue.async { [processor] in processor.endSession() }
         }
 
@@ -76,10 +70,8 @@ final class AppleLLFIInterpolator: @unchecked Sendable {
     private var preparingSize: (Int, Int)?
     private let keepWarm: Bool
     private var warmSession: Session?
-    /// Host time (s) of the last real request and the smoothed spacing between requests.
     private var lastRequest: Double = 0
     private var requestInterval: Double = 0
-    /// Last warm request's duration (s): it is skipped when it would still run at the next real one.
     private var warmDuration: Double = 0.012
     private var generation = 0
 
@@ -158,13 +150,10 @@ final class AppleLLFIInterpolator: @unchecked Sendable {
         return pb
     }
 
-    /// Asynchronous; `completion` runs on an arbitrary thread, exactly once.
     func interpolate(previous: CVPixelBuffer, current: CVPixelBuffer, completion: @escaping (InterpolationResult) -> Void) {
         run(previous: previous, current: current, start: HostClock.now(), completion: completion)
     }
 
-    /// Throw-away request on the last pair on the warm session, right after a real one finishes;
-    /// skipped when it would still be running when the next real request is due.
     private func warm(previous: CVPixelBuffer, current: CVPixelBuffer, after primary: Session) {
         let now = HostClock.seconds(HostClock.now())
         lock.lock()

@@ -43,7 +43,6 @@ bool validHost(std::string_view host) noexcept {
     return !numeric || labels==4;
 }
 PaddedBytes PaddedBytes::copy(std::span<const std::uint8_t> data) {
-    // Bound before allocation; config has a stricter bound at the ingress.
     if(data.size()>8u*1024u*1024u)throw std::length_error("Encoded sample exceeds 8 MiB");
     PaddedBytes p;p.size_=data.size();p.storage_.resize(data.size()+Padding,0);
     std::copy(data.begin(),data.end(),p.storage_.begin());return p;
@@ -54,6 +53,6 @@ bool PaddedBytes::paddingIsZero() const noexcept {
 }
 bool PcmBlock::valid() const noexcept {
     return generation>0 && (channels==1||channels==2) && rate>=8000 && rate<=192000 &&
-        !samples.empty() && samples.size()%channels==0 && frames()<=rate/5u; // <=200 ms/block
+        !samples.empty() && samples.size()%channels==0 && frames()<=rate/5u;
 }
-} // namespace framelift::remoteplay
+}

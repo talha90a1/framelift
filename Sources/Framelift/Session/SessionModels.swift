@@ -1,33 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Value types shared by pairing, discovery, the console store and the remote-play session.
 import Foundation
 
 /// Registration secrets for one console. Stored in an owner-only file; never logged or printed.
 struct ConsoleCredentials: CustomStringConvertible, CustomDebugStringConvertible {
-    /// PSN account id, 8 bytes (little endian, as chiaki expects).
     var accountID: Data
-    /// Registration key, 16 bytes (ASCII hex, not necessarily NUL terminated).
     var registKey: Data
-    /// Session key ("morning"), 16 bytes.
     var morning: Data
 
     var isValid: Bool { accountID.count == 8 && registKey.count == 16 && morning.count == 16 }
 
-    // Redacted so string interpolation or `print` can never leak the keys.
     var description: String { "ConsoleCredentials(<redacted>)" }
     var debugDescription: String { description }
 }
 
 struct PairedConsole: Codable, Identifiable, Hashable {
-    /// Console MAC as uppercase hex (same form as the discovery host id).
     var id: String
     var nickname: String
     var host: String
     var lastSettings: StreamSettings?
     var psnDeviceID: String? = nil
 
-    // StreamSettings is only Equatable (Contracts.swift), so hash the identifying fields;
-    // equality stays synthesized over all fields, which keeps hashing consistent.
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
         hasher.combine(nickname)
@@ -36,7 +28,6 @@ struct PairedConsole: Codable, Identifiable, Hashable {
 }
 
 struct DiscoveredConsole: Identifiable, Hashable {
-    /// Uppercase hex host id (the console MAC); falls back to the address if the console sent none.
     var id: String
     var address: String
     var name: String
@@ -53,7 +44,6 @@ enum SessionEvent {
     case failed(code: Int32, message: String)
 }
 
-/// Readable text for chiaki quit reasons and bridge / Veyra / chiaki error codes.
 enum SessionMessages {
     static func quitMessage(reason: Int32, internet: Bool = false) -> String {
         switch reason {
@@ -77,13 +67,11 @@ enum SessionMessages {
 
     static func errorMessage(code: Int32) -> String {
         switch code {
-        // Bridge (Bridge.cpp)
         case -2001: "Invalid connection settings."
         case -2002: "Internal error in the remote-play core."
         case -2003: "No active session."
         case -2100: "Couldn't load your PS5 consoles from PlayStation. Sign in again, then retry."
         case -2101: "Couldn't connect over the internet. Check that the PS5 is online and Remote Play is enabled. A different network may be needed if the router blocks the connection."
-        // Veyra backend / ingress
         case -1001: "The video stream couldn't be buffered."
         case -1002: "The audio stream couldn't be buffered."
         case -1003: "The PS5 sent an unsupported audio format."
@@ -96,7 +84,6 @@ enum SessionMessages {
         case -1300: "Invalid console address."
         case -1301: "The stored pairing key is invalid. Pair the console again."
         case -1401: "No active network interface for discovery."
-        // chiaki ChiakiErrorCode
         case 1: "Unknown error."
         case 2: "Couldn't parse the console address."
         case 3: "Couldn't start a worker thread."

@@ -8,7 +8,7 @@
 namespace framelift::remoteplay {
 struct QueueLimits {
     std::size_t maxFrames=4, maxBytes=8u*1024u*1024u, maxConfigBytes=64u*1024u;
-    HostTime maxAge100ns=1000000; // 100 ms safety ceiling, not target latency.
+    HostTime maxAge100ns=1000000;
     void validate() const;
 };
 enum class PushStatus {Accepted,ConfigStored,WaitingForIdr,Malformed,WrongGeneration,Closed};
@@ -34,9 +34,7 @@ public:
     std::optional<QueuedVideo> tryPop(HostTime now);
     // Poll from the protocol OWNER, never request an IDR while holding a C callback's lock.
     bool takeIdrRequest(HostTime now);
-    void requireKeyframe(); // Decoder reports fatal error / lost references.
-    // Framelift: arm a (rate-limited) console IDR request WITHOUT gating the queue.
-    // The app's decoder already drops non-IDR units until a clean IDR.
+    void requireKeyframe();
     void requestIdr();
     void close();
     VideoQueueStats stats() const;
@@ -63,4 +61,4 @@ private:
     Generation generation_=0;std::uint32_t rate_=0,channels_=0,maxMs_;std::size_t frames_=0;
     std::uint64_t nextSample_=0;bool closed_=true,gap_=false;AudioQueueStats stats_{};
 };
-} // namespace framelift::remoteplay
+}

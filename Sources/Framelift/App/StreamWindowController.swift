@@ -1,18 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Stream window: native fullscreen on the chosen display, hidden cursor, stream shortcuts, input forwarding.
 import AppKit
 import SwiftUI
 
 @MainActor
 protocol StreamWindowDelegate: AnyObject {
-    /// Esc / Cmd+Shift+Q / window closed by the user.
     func streamWindowRequestedLeave()
     func streamWindowToggledOverlay(_ visible: Bool)
-    /// Cmd+Shift+L: arm/disarm the latency probe (the user presses Options).
     func streamWindowToggledLatencyProbe()
 }
 
-/// Fullscreen windows need key status for shortcuts.
 private final class StreamWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -38,9 +34,7 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
     private var closingProgrammatically = false
     private var didClose = false
     private let targetScreen: NSScreen
-    /// Puts the stream's display on a multiple of 60 Hz while the window is up.
     private let refreshMatcher = DisplayRefreshMatcher()
-    /// Debug logs on: the latency probe (Cmd+Shift+L) is available.
     private let debugTools: Bool
 
     init(settings: StreamSettings, title: String, debugTools: Bool, loginParent: NSWindow?) {
@@ -51,14 +45,11 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         overlayOn = settings.showOverlay
         self.debugTools = debugTools
 
-        // 16:9 window centred on the target screen; fullscreen then expands it on that same screen.
         let visible = screen.visibleFrame
         let width = min(visible.width * 0.8, 1600)
         let size = NSSize(width: width, height: (width * 9 / 16).rounded())
         let origin = NSPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
 
-        // No `screen:` argument: with one, AppKit treats the rect as relative to that screen's origin and a
-        // TV to the right of the laptop would get its offset applied twice. This rect is global.
         window = StreamWindow(
             contentRect: NSRect(origin: origin, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -85,19 +76,16 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
 
     }
 
-    /// The screen the stream is actually on (may differ from the request if AppKit moved the window).
     var screen: NSScreen { window.screen ?? targetScreen }
 
     func show() {
         guard !hasShown, !closingProgrammatically else { return }
         hasShown = true
-        // Fullscreen happens on whichever screen holds the window, so make sure it's the target first.
         if window.screen != targetScreen {
             let frame = window.frame
             let visible = targetScreen.visibleFrame
             window.setFrameOrigin(NSPoint(x: visible.midX - frame.width / 2, y: visible.midY - frame.height / 2))
         }
-        // Before the window and fullscreen appear: a mode switch can blank the display briefly.
         refreshMatcher.match(window.screen ?? targetScreen)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -114,7 +102,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         dismissLoginPrompt()
         teardownInput()
         guard window.styleMask.contains(.fullScreen) else { return finishClose() }
-        // Leave fullscreen first so the Space animates away instead of leaving an empty black Space.
         window.toggleFullScreen(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.finishClose() }
     }
@@ -131,8 +118,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         set { overlayOn = newValue }
     }
 
-    // MARK: Cursor (balanced hide/unhide)
-
     func hideCursor() {
         guard !cursorHidden else { return }
         NSCursor.hide()
@@ -145,9 +130,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         cursorHidden = false
     }
 
-    // MARK: Login prompt
-
-    /// The PSN login passcode (4 digits) the console asks for when the user has one set.
     func promptForLoginPin(completion: @escaping (String?) -> Void) {
         guard loginPrompt == nil, !closingProgrammatically else { return }
         let parent =
@@ -183,8 +165,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         parent.endSheet(prompt, returnCode: .cancel)
     }
 
-    // MARK: Private
-
     private func installEventMonitor() {
         guard eventMonitor == nil else { return }
         let center = NotificationCenter.default
@@ -209,7 +189,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
             delegate?.streamWindowRequestedLeave()
             return nil
         }
-        // Intercept the system Log Out shortcut while streaming.
         if key == "q", mods == [.command, .shift] {
             delegate?.streamWindowRequestedLeave()
             return nil
@@ -219,11 +198,11 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
             delegate?.streamWindowToggledOverlay(overlayOn)
             return nil
         }
-        if event.keyCode == 37, mods == [.command, .shift] {  // L, swallowed without debug logs
+        if event.keyCode == 37, mods == [.command, .shift] {
             guard debugTools else { return nil }
             delegate?.streamWindowToggledLatencyProbe()
             if !overlayOn {
-                overlayOn = true  // the probe reports in the overlay
+                overlayOn = true
                 delegate?.streamWindowToggledOverlay(true)
             }
             return nil
@@ -239,8 +218,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
         trackingMenu = false
         showCursor()
     }
-
-    // MARK: NSWindowDelegate
 
     func windowDidExitFullScreen(_ notification: Notification) {
         if closingProgrammatically { finishClose() }
@@ -259,7 +236,6 @@ final class StreamWindowController: NSObject, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard closingProgrammatically else {
-            // Closing by the red button: let the coordinator stop the session, which then closes us.
             delegate?.streamWindowRequestedLeave()
             return false
         }

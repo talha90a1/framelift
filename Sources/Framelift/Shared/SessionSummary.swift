@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Per-session summary for exports, parsed from frames.csv and events.log. Lines it can't parse are skipped.
 import Foundation
 
 struct SessionSummary: Equatable {
@@ -12,7 +11,6 @@ struct SessionSummary: Equatable {
     var durationSeconds: Double = 0
     var frames = 0
     var realFPS: Double = 0
-    /// Rows by backend: 6 Apple ML, 3 blend, 4 repeat (0, no generated frame, is not counted).
     var appleML = 0
     var blend = 0
     var repeated = 0
@@ -34,8 +32,6 @@ struct SessionSummary: Equatable {
         s.parseEvents(eventsLog)
         return s
     }
-
-    // MARK: frames.csv
 
     private mutating func parseFrames(_ csv: String) {
         var lines = csv.split(whereSeparator: \.isNewline).map(String.init)
@@ -76,8 +72,6 @@ struct SessionSummary: Equatable {
         arrivalToReal = Self.stat(real)
     }
 
-    // MARK: events.log
-
     private static let lostField = try! NSRegularExpression(pattern: #"\blost=(\d+)"#)
     private static let mbps = try! NSRegularExpression(pattern: #"\s([\d.]+)Mbps"#)
     private static let therm = try! NSRegularExpression(pattern: #"\btherm=(\w+)"#)
@@ -99,7 +93,7 @@ struct SessionSummary: Equatable {
             }
             if message.hasPrefix("session stats "), let lost = Self.firstCapture(Self.lostField, in: message).flatMap(UInt64.init) {
                 sawLost = true
-                if lost < lostSegment { lostTotal += lostSegment } // counters restart with a new session
+                if lost < lostSegment { lostTotal += lostSegment }
                 lostSegment = lost
             }
             if message.hasPrefix("core "), let mb = Self.firstCapture(Self.mbps, in: message).flatMap(Double.init), mb > 0 {
@@ -124,20 +118,15 @@ struct SessionSummary: Equatable {
         return ns.substring(with: m.range(at: 1))
     }
 
-    // MARK: stats
-
     static func stat(_ values: [Double]) -> Stat? {
         guard !values.isEmpty else { return nil }
         return Stat(mean: values.reduce(0, +) / Double(values.count), p95: percentile(values.sorted(), 0.95), count: values.count)
     }
 
-    /// Nearest-rank percentile of sorted values.
     static func percentile(_ sorted: [Double], _ p: Double) -> Double {
         let rank = Int((p * Double(sorted.count)).rounded(.up))
         return sorted[min(max(rank - 1, 0), sorted.count - 1)]
     }
-
-    // MARK: text
 
     var text: String {
         func ms(_ s: Stat?) -> String { s.map { String(format: "mean %.2f ms, p95 %.2f ms (n=%d)", $0.mean, $0.p95, $0.count) } ?? "n/a" }

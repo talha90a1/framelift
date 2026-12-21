@@ -21,9 +21,7 @@ final class StreamCoordinator: ObservableObject {
 
     @Published private(set) var phase: Phase = .idle
 
-    /// Called when the stream fully ends (after teardown). `error` is nil for a user-initiated stop.
     var onEnded: ((EndAlert?) -> Void)?
-    /// Cmd+Shift+O in the stream window, so the app can persist the choice.
     var onOverlayToggled: ((Bool) -> Void)?
 
     let input: InputManager
@@ -37,13 +35,11 @@ final class StreamCoordinator: ObservableObject {
     @Published private(set) var isRecording = false
     @Published private(set) var recordingMessage: String?
     private var traceActive = false
-    /// "Debug logs", sampled when the stream starts: trace files, core INFO lines, latency probes.
     private(set) var debugLogs = false
     private var statsTimer: Timer?
     private let videoBytes = ByteCounter()
     private var lastStatsTime: UInt64 = 0
     private var timingTicks = 0
-    /// Recent seconds with more than 3% packet loss (weak-connection notice, as in chiaki-ng).
     private var lossySeconds: [Bool] = []
     private var lastWeakNotice: UInt64 = 0
     private var window: StreamWindowController?
@@ -56,7 +52,6 @@ final class StreamCoordinator: ObservableObject {
     private var microphoneTask: Task<Void, Never>?
     private var microphoneRequestID: Int32 = 0
     private var activity: NSObjectProtocol?
-    /// Bumped per session instance so late events from a replaced or stopped session are ignored.
     private var generation = 0
     private var retriesLeft = SessionRetryPolicy.maxRetries
     private var retryResetWork: DispatchWorkItem?
@@ -64,9 +59,7 @@ final class StreamCoordinator: ObservableObject {
     private var recordingGeneration = 0
     private var streamHealth: StreamHealth?
     private var attemptHasVideo = false
-    /// When the last stream from this Mac ended: a PS5 "in use" soon after most likely means that session.
     private var lastStreamEnd: UInt64?
-    /// A stream that stays up this long earns its automatic retries back.
     private static let stableAfter: TimeInterval = 30
     private static let recentEnd: TimeInterval = 30
 
@@ -76,8 +69,6 @@ final class StreamCoordinator: ObservableObject {
 
     var isActive: Bool { phase != .idle }
     var hasPendingRecordings: Bool { isRecording || recordingFinishes.wait(timeout: .now()) == .timedOut }
-
-    // MARK: Start / stop
 
     func start(
         _ console: PairedConsole, credentials: ConsoleCredentials, settings: StreamSettings,
@@ -132,15 +123,12 @@ final class StreamCoordinator: ObservableObject {
         Diagnostics.shared.enabled = false
     }
 
-    /// Folder of the current (or last) trace.
     var traceDirectory: URL? { Diagnostics.shared.directory }
 
-    /// User-initiated leave (Esc, Cmd+Shift+Q, menu, window close). No alert, no retry.
     func stop(completion: (() -> Void)? = nil) {
         teardown(alert: nil, completion: completion)
     }
 
-    // The negotiated stream profile stays fixed until reconnect.
     func applyLive(_ newSettings: StreamSettings) {
         guard isActive else { return }
         settings.sceneCutFallback = newSettings.sceneCutFallback
@@ -158,8 +146,6 @@ final class StreamCoordinator: ObservableObject {
             "live settings frameGeneration=always subtitles=\(settings.protectSubtitles) sceneCutFallback=\(settings.sceneCutFallback) sharpness=\(settings.sharpness) upscaler=\(settings.upscaler.rawValue)"
         )
     }
-
-    // MARK: Pipeline
 
     private func startSource() {
         audio?.resetSync()
@@ -194,7 +180,6 @@ final class StreamCoordinator: ObservableObject {
         session.onEvent = { [weak self] event in
             Self.onMain { self?.handle(event, generation: generation) }
         }
-        // InputManager.apply hands off to its own queue, so it is safe on the core thread.
         session.onFeedback = { [weak input] feedback in input?.apply(feedback) }
         let frameSink: FrameSink
         if debugLogs {
@@ -347,7 +332,7 @@ final class StreamCoordinator: ObservableObject {
             }
         phase = .connecting(status)
         engine?.showNotice(status, seconds: max(delay + 3, 6))
-        self.generation += 1  // silence the dying session
+        self.generation += 1
         window?.dismissLoginPrompt()
         let waiting = self.generation
         stopMicrophone()
@@ -414,7 +399,6 @@ final class StreamCoordinator: ObservableObject {
             audio?.stop()
             recordingFinishes.wait()
         }) { [weak self] in
-            // The engine outlives the source so in-flight decoder output still has a sink.
             engine?.reset()
             if let self {
                 self.endTrace()
@@ -427,8 +411,6 @@ final class StreamCoordinator: ObservableObject {
             completion?()
         }
     }
-
-    // MARK: Diagnostics
 
     private func beginTrace(startedAt: Date) {
         endTrace()
@@ -522,7 +504,6 @@ final class StreamCoordinator: ObservableObject {
             ))
     }
 
-    /// Three lossy seconds out of the last five shows a short notice, at most once a minute.
     private func noteLoss(received: UInt64, lost: UInt64, now: UInt64) {
         let total = received + lost
         lossySeconds.append(total > 50 && Double(lost) / Double(total) > 0.03)
@@ -563,9 +544,6 @@ final class StreamCoordinator: ObservableObject {
         return name.takeRetainedValue() as String
     }
 
-    // MARK: Display sleep
-
-    /// Controller input doesn't reset the idle timer, so without this the TV/panel would sleep mid-game.
     private func beginDisplayActivity() {
         guard activity == nil else { return }
         activity = ProcessInfo.processInfo.beginActivity(
@@ -579,11 +557,6 @@ final class StreamCoordinator: ObservableObject {
         activity = nil
     }
 
-    // MARK: Helpers
-
-    /// Runs blocking work (session/source joins) on a background queue, then `then` on main.
-    /// The pipeline objects are handed across threads deliberately: their stop()s are documented as
-    /// callable off main, which is the only thing done with them there.
     nonisolated private static func offMain(_ work: @escaping () -> Void, then: @escaping @MainActor () -> Void) {
         let box = UncheckedSendable((work, then))
         DispatchQueue.global(qos: .userInitiated).async {
@@ -592,7 +565,6 @@ final class StreamCoordinator: ObservableObject {
         }
     }
 
-    /// Session events are documented as main-queue, but don't crash if a backend delivers elsewhere.
     nonisolated private static func onMain(_ body: @escaping @MainActor () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated(body)
@@ -663,7 +635,7 @@ extension StreamCoordinator: StreamWindowDelegate {
     }
 
     func streamWindowToggledLatencyProbe() {
-        guard let latencyProbe else { return }  // only with debug logs on
+        guard let latencyProbe else { return }
         latencyProbe.toggle()
     }
 
@@ -727,7 +699,6 @@ private struct UncheckedSendable<Value>: @unchecked Sendable {
     init(_ value: Value) { self.value = value }
 }
 
-/// Video bytes received since the last stats tick (written on the source thread, read on main).
 private final class ByteCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var bytes = 0

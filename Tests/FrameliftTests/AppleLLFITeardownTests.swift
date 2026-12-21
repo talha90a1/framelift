@@ -31,7 +31,6 @@ struct AppleLLFITeardownTests {
         if owner.producedFrame {
             #expect(owner.preservedColourTags)
         } else {
-            // A virtual GPU can accept a session and fail processing. Teardown must still finish.
             #expect(owner.processingError != nil)
             print("VideoToolbox produced no frame: \(owner.processingError ?? "unknown error"); colour check unavailable")
             var virtualMachine: Int32 = 0

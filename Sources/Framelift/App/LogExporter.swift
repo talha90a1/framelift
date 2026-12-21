@@ -28,7 +28,6 @@ struct LogExporter {
 
     var fileName: String { baseName + ".zip" }
 
-    /// Writes the zip to `destination`, replacing any file there.
     func export(to destination: URL) throws {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("framelift-export-\(UUID().uuidString)", isDirectory: true)
@@ -50,7 +49,6 @@ struct LogExporter {
         try fm.moveItem(at: zip, to: destination)
     }
 
-    /// Builds `<parent>/Framelift-logs-<stamp>/` with README.txt, system.txt and sessions/<folder>/....
     func stage(in parent: URL) throws -> URL {
         let fm = FileManager.default
         let redactor = LogRedactor(context: context)

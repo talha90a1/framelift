@@ -52,8 +52,6 @@ namespace {
 std::atomic<ChiakiLogForwarder> logForwarder{nullptr};
 std::atomic<std::uint32_t> logExtraLevels{0};
 
-// Takion v20 fallback (chiaki patch 0111): a console whose v20 session never delivered video is
-// offered only Takion 12 from the next connection.
 std::mutex takionV20Mutex;
 std::set<std::string> takionV20FailedHosts;
 bool takionV20Disabled(const std::string& host){
@@ -65,9 +63,6 @@ void markTakionV20Failed(const std::string& host,const char* why) noexcept {
     forwardChiakiLog(CHIAKI_LOG_WARNING,line);
 }
 
-// Multichannel Opus (5.1/7.1/7.1.4) down-mixed to stereo. Assumed layout (identity mapping,
-// unverified): pair 0 = front L/R, further pairs = surround/height L/R, then centre and LFE
-// (2 mono channels for 6, 8 and 12). LFE is dropped; gains are normalized so nothing clips.
 void downmixToStereo(const std::int16_t* in,std::size_t frames,unsigned channels,std::int16_t* out) noexcept {
     const unsigned mono=(channels==6||channels==8||channels==12)?2u:channels%2u;
     const unsigned pairs=(channels-mono)/2u;
@@ -111,16 +106,14 @@ struct ChiakiBackend::Impl {
     std::atomic<int> quitReason=0,apiError=0;
     std::atomic<uint64_t> callbackRejected=0,transportErrors=0,assemblyErrors=0;
     std::atomic<int64_t> serverTargetBitrate=-1;
-    // Framelift diagnostics (see NativeSnapshot).
     std::atomic<uint64_t> infos=0,fecSuccess=0,fecFailed=0,idrRetries=0,missingReferenceFrames=0,corruptFrameReports=0;
     std::atomic<uint64_t> metadataFramesLost=0,metadataRecoveredFrames=0,videoBytes=0;
-    // Takion v20 (patch 0111), written by the session thread's event callback.
     std::atomic<int> takionVersion=0;
     std::atomic<bool> takionV20Offered=false;
     std::atomic<std::int64_t> connectedAtNs=0;
     std::atomic<std::uint32_t> audioSourceChannels=0;
     // Only the upstream audio/Opus callback thread reads/writes these fields.
-    std::uint32_t channels=0,rate=0,sourceChannels=0; // channels: delivered (<=2); sourceChannels: decoded
+    std::uint32_t channels=0,rate=0,sourceChannels=0;
     std::vector<std::int16_t> downmix;
     std::uint64_t sampleIndex=0;
     bool audioDiscontinuity=true;
@@ -133,8 +126,6 @@ struct ChiakiBackend::Impl {
         if(level==CHIAKI_LOG_ERROR)++self.errors;
         if(level==CHIAKI_LOG_WARNING)++self.warnings;
         if(level==CHIAKI_LOG_INFO)++self.infos;
-        // Framelift: count the upstream video-recovery events (fixed strings in
-        // frameprocessor.c / videoreceiver.c) for diagnostics.
         if(message){
             const std::string_view text=message;
             if(text=="FEC successful")++self.fecSuccess;
@@ -143,7 +134,7 @@ struct ChiakiBackend::Impl {
             else if(text.starts_with("Missing reference frame"))++self.missingReferenceFrames;
             else if(text.starts_with("Detected missing or corrupt frame"))++self.corruptFrameReports;
         }
-        forwardChiakiLog(static_cast<int>(level),message); // forwarder redacts
+        forwardChiakiLog(static_cast<int>(level),message);
         if(message&&(level==CHIAKI_LOG_ERROR||level==CHIAKI_LOG_WARNING)){
             const std::string_view text=message;
             if(text.find("Takion")!=text.npos||text.find("timeout")!=text.npos)++self.transportErrors;
@@ -168,11 +159,9 @@ struct ChiakiBackend::Impl {
             return;
         case CHIAKI_EVENT_LOGIN_PIN_REQUEST:self.token.loginPinRequired();return;
         case CHIAKI_EVENT_QUIT:
-            // QUIT comes from the session thread after the stream connection ended.
             if(!self.displayRestricted.load()&&self.session.stream_connection.takion_version_offered>=20&&self.videoCallbacks.load()==0)
                 markTakionV20Failed(self.host,"was offered but the session ended before any video");
             self.connected=false;self.quitReason=static_cast<int>(event->quit.reason);
-            // A remote termination is not a successful decoded EOF.
             self.token.failed(2000+static_cast<int>(event->quit.reason));return;
         case CHIAKI_EVENT_RUMBLE:{std::lock_guard lock(self.feedbackMutex);self.feedback.rumble=true;self.feedback.left=event->rumble.left;self.feedback.right=event->rumble.right;break;}
         case CHIAKI_EVENT_TRIGGER_EFFECTS:{std::lock_guard lock(self.feedbackMutex);auto& f=self.feedback;f.triggers=true;f.leftTrigger[0]=event->trigger_effects.type_left;f.rightTrigger[0]=event->trigger_effects.type_right;std::copy_n(event->trigger_effects.left,10,f.leftTrigger.begin()+1);std::copy_n(event->trigger_effects.right,10,f.rightTrigger.begin()+1);break;}
@@ -190,14 +179,12 @@ struct ChiakiBackend::Impl {
             if(pcm.size()+size/2>600)pcm.clear();
             const auto at=pcm.size();pcm.resize(at+size/2);std::memcpy(pcm.data()+at,data,size);
         }catch(...){++self.errors;return;}
-        self.token.wake(); // Framelift: deliver haptics without polling.
+        self.token.wake();
     }
     static bool videoCallback(std::uint8_t* data,std::size_t size,
         const ChiakiVeyraVideoSampleInfo* info,void* user) noexcept {
         auto& self=*static_cast<Impl*>(user);
         if(!data||!size||!info){++self.callbackRejected;return false;}
-        // Only a non-Annex-B payload returns false: a false return makes Chiaki drop the reference
-        // frame and send a corrupt-frame report for every following sample.
         if(!self.active.load())return true;
         try{
             VideoSample sample;
@@ -218,9 +205,6 @@ struct ChiakiBackend::Impl {
     }
     static void opusSettings(std::uint32_t channels,std::uint32_t rate,void* user) noexcept {
         auto& self=*static_cast<Impl*>(user);
-        // Sample position stays monotonic across repeated Opus headers within
-        // one session; restarting at zero makes AudioIngress reject new PCM.
-        // Takion v20 can switch the decoder to 5.1/7.1 (patch 0111): down-mix to stereo in opusFrame.
         self.sourceChannels=channels;self.channels=channels>2?2:channels;self.rate=rate;self.audioDiscontinuity=true;
         self.audioSourceChannels=channels;
         if(channels<1||channels>12||rate!=48000){self.channels=0;self.sourceChannels=0;self.token.failed(-1003);}
@@ -232,7 +216,6 @@ struct ChiakiBackend::Impl {
         try{
             PcmBlock block;block.generation=self.token.generation();block.channels=self.channels;block.rate=self.rate;
             block.firstSample=self.sampleIndex;block.arrival100ns=monotonic100ns();block.discontinuity=self.audioDiscontinuity;
-            // Opus count is samples PER CHANNEL, not bytes or interleaved elements.
             if(self.sourceChannels>2){
                 self.downmix.resize(count*2);downmixToStereo(data,count,self.sourceChannels,self.downmix.data());
                 block.samples.assign(self.downmix.begin(),self.downmix.end());
@@ -250,7 +233,6 @@ ChiakiBackend::~ChiakiBackend(){
     try{
         const auto stopped=stop();
         if(!stopped.ok && p_){
-            // Failed join: leak this session rather than free memory callbacks still use.
             p_->active=false;(void)p_.release();
         }
     }catch(...){if(p_){p_->active=false;(void)p_.release();}}
@@ -260,7 +242,6 @@ BackendResult ChiakiBackend::start(const NativeConnectRequest& request,SessionIn
     if(!validHost(request.host)||request.video.validate()||token.generation()==0)return {false,-1101,"validate_connect"};
     auto init=initializeChiaki();if(!init.ok)return init;
     p_=std::make_unique<Impl>(std::move(token));auto& s=*p_;s.host=request.host;s.profile=request.video;
-    // Framelift: INFO is always on (rare lines, needed for FEC/IDR counters); VERBOSE/DEBUG on opt-in.
     chiaki_log_init(&s.log,CHIAKI_LOG_WARNING|CHIAKI_LOG_ERROR|CHIAKI_LOG_INFO|chiakiLogExtraLevels(),Impl::logCallback,&s);
     ChiakiConnectInfo info{};info.ps5=true;info.host=s.host.c_str();
     info.holepunch_session = static_cast<ChiakiHolepunchSession>(request.internetSession);
@@ -276,7 +257,7 @@ BackendResult ChiakiBackend::start(const NativeConnectRequest& request,SessionIn
     info.video_profile_auto_downgrade=false;info.enable_keyboard=false;info.enable_dualsense=true;
     info.auto_regist=false;
     info.packet_loss_max=request.internetSession?1.0:0.05;
-    info.enable_idr_on_fec_failure=false; // Keep usable reference-recovery frames after packet loss.
+    info.enable_idr_on_fec_failure=false;
     const auto code=chiaki_session_init(&s.session,&info,&s.log);
     wipe(info.regist_key,sizeof(info.regist_key));wipe(info.morning,sizeof(info.morning));wipe(info.psn_account_id,sizeof(info.psn_account_id));
     if(code!=CHIAKI_ERR_SUCCESS){auto out=s.record(code,"chiaki_session_init");s.token.failed(out.code);p_.reset();return out;}
@@ -304,7 +285,6 @@ BackendResult ChiakiBackend::stop(){
     auto& s=*p_;
     if(!s.onOwner())return {false,-1102,"wrong_owner_thread"};
     s.active=false;
-    // A v20 stream that connected but showed no video for 5 s: stream the next connection on 12.
     if(s.connected&&s.takionVersion==20&&s.videoCallbacks.load()==0){
         const auto now=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if(now-s.connectedAtNs.load()>=5'000'000'000LL)markTakionV20Failed(s.host,"streamed no video for 5 s");
@@ -330,8 +310,6 @@ BackendResult ChiakiBackend::stop(){
 BackendResult ChiakiBackend::requestIdr(){
     if(!p_||!p_->onOwner()||!p_->started)return {false,-1103,"idr_without_session"};
     const auto code=chiaki_session_request_idr(&p_->session);
-    // Mark the receiver as waiting so upstream re-requests the IDR every second until one arrives.
-    // Upstream frees the receiver under state_mutex at stream end, so hold it here.
     if(code==CHIAKI_ERR_SUCCESS){
         auto& stream=p_->session.stream_connection;
         if(chiaki_mutex_lock(&stream.state_mutex)==CHIAKI_ERR_SUCCESS){
@@ -366,7 +344,6 @@ BackendResult ChiakiBackend::setMicrophone(bool enabled){
         if(code!=CHIAKI_ERR_SUCCESS)return s.record(code,"chiaki_session_connect_microphone");
         s.microphoneConnected=true;
     }
-    // The upstream parameter is called muted, but true sends the unmute command.
     const auto code=chiaki_session_toggle_microphone(&s.session,enabled);
     s.microphoneEnabled=enabled&&code==CHIAKI_ERR_SUCCESS;
     return s.record(code,"chiaki_session_toggle_microphone");
@@ -423,7 +400,6 @@ NativeSnapshot ChiakiBackend::snapshot()const{
     out.infos=s.infos;out.fecSuccess=s.fecSuccess;out.fecFailed=s.fecFailed;out.idrRetries=s.idrRetries;
     out.missingReferenceFrames=s.missingReferenceFrames;out.corruptFrameReports=s.corruptFrameReports;
     out.metadataFramesLost=s.metadataFramesLost;out.metadataRecoveredFrames=s.metadataRecoveredFrames;out.videoBytes=s.videoBytes;
-    // Upstream packet window may reset itself; do not label this cumulative UDP.
     if(s.initialized){
         chiaki_packet_stats_get(&s.session.stream_connection.packet_stats,false,&out.packetReceived,&out.packetLost);
         chiaki_packet_stats_get_total(&s.session.stream_connection.packet_stats,&out.packetReceivedTotal,&out.packetLostTotal);
@@ -431,4 +407,4 @@ NativeSnapshot ChiakiBackend::snapshot()const{
     out.takionVersion=s.takionVersion;out.takionV20Offered=s.takionV20Offered;out.audioSourceChannels=s.audioSourceChannels;
     return out;
 }
-} // namespace framelift::remoteplay
+}

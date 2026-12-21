@@ -23,7 +23,6 @@ final class ControllerHaptics {
             engine.resetHandler = { [weak self] in self?.markBroken() }
         }
 
-        // Called on CoreHaptics' queue; only flips a flag the input queue reads (benign race).
         private func markBroken() { broken = true }
 
         func set(_ intensity: Float) {
@@ -98,7 +97,6 @@ final class ControllerHaptics {
         if left == nil, single == nil { return nil }
     }
 
-    /// 0...1 per side.
     func set(left l: Float, right r: Float) {
         if let single {
             single.set(max(l, r))

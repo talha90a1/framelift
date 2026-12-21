@@ -68,4 +68,4 @@ private:
     std::atomic<bool> failed_{false};
     std::jthread thread_;
 };
-} // namespace framelift
+}

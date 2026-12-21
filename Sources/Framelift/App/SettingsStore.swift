@@ -38,7 +38,6 @@ enum StreamSettingsLimits {
     static let defaultSharpness = 0.5
 }
 
-/// Loads and saves `StreamSettings` as JSON in UserDefaults. Unknown or corrupt data falls back to defaults.
 struct SettingsStore {
     static let key = "framelift.streamSettings.v1"
     let defaults: UserDefaults
@@ -70,7 +69,6 @@ struct SettingsStore {
         return result
     }
 
-    /// The target display if it is still connected (a TV may have been unplugged), else nil = main window's screen.
     static func resolvedDisplayID(_ requested: UInt32?, available: [UInt32]) -> UInt32? {
         guard let requested, available.contains(requested) else { return nil }
         return requested

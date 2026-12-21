@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Render-module telemetry beyond the frozen Telemetry snapshot (real-frame arrival to glass, read by LatencyProbe).
 import CoreVideo
 import Foundation
 
 final class RenderTelemetry: @unchecked Sendable {
     struct Snapshot: Sendable {
-        /// presentedTime - arrivalHostTime of real frames, ms.
         var realArrivalToPhotonMsP50: Double = 0
     }
 
@@ -20,8 +18,6 @@ final class RenderTelemetry: @unchecked Sendable {
     var snapshot: Snapshot { lock.withLock { value } }
 }
 
-/// A 30 fps picture sent twice at 60 fps alternates repeats and changes. Consistent
-/// similarities on both phases can be caused by still scenes or subtle 60 fps motion.
 struct RepeatedFrameCadence {
     private static let currentPhaseMask: UInt32 = 0x5555_5555
     private static let window = UInt32.bitWidth
@@ -37,7 +33,6 @@ struct RepeatedFrameCadence {
 
         let currentRepeats = (history & Self.currentPhaseMask).nonzeroBitCount
         let otherRepeats = history.nonzeroBitCount - currentRepeats
-        // Hysteresis: enter on a clear pattern, leave only when the repeats have mostly stopped.
         if isHalfRate {
             if max(currentRepeats, otherRepeats) < 8 { isHalfRate = false }
         } else if (currentRepeats >= 12 && otherRepeats <= 3) || (otherRepeats >= 12 && currentRepeats <= 3) {
@@ -47,8 +42,6 @@ struct RepeatedFrameCadence {
     }
 }
 
-/// 64x36 luma samples of a 420v frame, read on the CPU straight from the IOSurface
-/// (~2.3 k bytes: microseconds, no GPU round trip). Used to spot repeated frames.
 struct LumaThumbnail {
     static let columns = 64, rows = 36
     var samples: [UInt8]
@@ -77,7 +70,6 @@ struct LumaThumbnail {
         samples = out
     }
 
-    /// Normalised SAD in [0, 1].
     func sad(_ other: LumaThumbnail) -> Double {
         var sum = 0
         for i in 0..<samples.count { sum += abs(Int(samples[i]) - Int(other.samples[i])) }

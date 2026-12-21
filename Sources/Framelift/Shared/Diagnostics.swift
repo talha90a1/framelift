@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Per-frame pipeline tracing to ~/Library/Logs/Framelift/<session>/ (frames.csv, events.log) and os_signpost.
-// Only with "Debug logs" on; otherwise every call returns after one bool check. Writes are batched every 500 ms.
 import Foundation
 import os
 
-/// The "Debug logs" setting (Settings > Debug), read when a stream starts.
 enum DebugLogs {
     static let defaultsKey = "framelift.debugLogs.v1"
     #if DEBUG || FRAMELIFT_DEV_BUILD
@@ -28,7 +25,7 @@ final class Diagnostics: @unchecked Sendable {
     struct FrameRecord {
         var sequence: UInt64 = 0
         var stamps = [UInt64](repeating: 0, count: Stage.allCases.count)
-        var backend: UInt8 = 0  // 0 none, 3 blend, 4 repeat, 6 Apple ML
+        var backend: UInt8 = 0
         var discontinuity = false
         var complete: Bool { stamps[Stage.realPresented.rawValue] != 0 }
     }
@@ -48,12 +45,8 @@ final class Diagnostics: @unchecked Sendable {
     private var eventsHandle: FileHandle?
     private(set) var directory: URL?
     private var sessionStart: UInt64 = 0
-    /// Set by StreamCoordinator from the "Debug logs" setting when a stream starts.
     var enabled = false
 
-    // MARK: lifecycle
-
-    /// `header` (the system report) goes at the top of events.log, before the timestamped lines.
     func beginSession(label: String, date: Date = Date(), header: String = "") {
         guard enabled else { return }
         let dir = LogFolders.root.appendingPathComponent(LogFolders.sessionName(label: label, date: date), isDirectory: true)
@@ -83,8 +76,6 @@ final class Diagnostics: @unchecked Sendable {
         lock.lock(); try? framesHandle?.close(); try? eventsHandle?.close(); framesHandle = nil; eventsHandle = nil; lock.unlock()
     }
 
-    // MARK: marks (any thread)
-
     func mark(_ stage: Stage, sequence: UInt64, at time: UInt64 = HostClock.now()) {
         guard enabled else { return }
         lock.lock()
@@ -110,7 +101,6 @@ final class Diagnostics: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Moves an open record to the output (lock held).
     private func finish(_ sequence: UInt64) {
         guard let done = open.removeValue(forKey: sequence) else { return }
         finished.append(done)
@@ -118,7 +108,6 @@ final class Diagnostics: @unchecked Sendable {
         if recentlyFinished.count > 16 { recentlyFinished.removeFirst() }
     }
 
-    /// `text` is only built when enabled.
     func event(_ message: @autoclosure () -> String) {
         guard enabled else { return }
         let text = message()
@@ -126,8 +115,6 @@ final class Diagnostics: @unchecked Sendable {
         lock.lock(); pendingEvents.append(String(format: "%10.1f ", ms) + text); lock.unlock()
         Self.log.info("\(text, privacy: .public)")
     }
-
-    // MARK: output
 
     private func flush(final: Bool = false) {
         lock.lock()

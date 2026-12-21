@@ -39,7 +39,6 @@ struct ColourMappingTests {
         #expect(wide.matrix == .bt2020 && wide.layer == LayerColourSpace(primaries: .bt2020, curve: .sRGB))
         #expect(wide.layer.makeColorSpace()?.name == CGColorSpace.itur_2020_sRGBGamma)
 
-
     }
 
     @Test func manualModesPickTheCurve() {
@@ -50,17 +49,15 @@ struct ColourMappingTests {
         #expect(LayerColourSpace(primaries: .bt709, curve: .gamma24).makeColorSpace() != nil)
     }
 
-    /// The default path must match the standard Rec.709 video-range coefficients exactly.
     @Test func bt709VideoRangeConstantsMatchTheOldShader() {
         let k = ColourMapping.standard.constants(tenBit: false)
         let close = { (a: Float, b: Double) in abs(Double(a) - b) < 1e-4 }
         #expect(close(k.r.z, 1.5748) && close(k.g.y, -0.1873) && close(k.g.z, -0.4681) && close(k.b.y, 1.8556))
         #expect(close(k.range.x, 255.0 / 219) && close(k.range.y, -16.0 / 219))
         #expect(close(k.range.z, 255.0 / 224) && close(k.range.w, -128.0 / 224))
-        #expect(MemoryLayout<PresentColourConstants>.stride == 80)  // 5 x float4 in Present.metal
+        #expect(MemoryLayout<PresentColourConstants>.stride == 80)
     }
 
-    /// Chroma is sampled where the stream sites it; untagged H.264/HEVC is left-sited.
     @Test func chromaOffsetFollowsSiting() {
         #expect(ColourMapping.decide(ps5SDR, mode: .automatic).chromaOffset == SIMD2(0.5, 0))
         var tags = ps5SDR
@@ -94,7 +91,6 @@ struct ColourMappingTests {
         #expect(ColourMode.stored(defaults) == .bt1886)
     }
 
-    /// Shaders compile at runtime: catch Metal errors in Present.metal here, not at stream start.
     @Test func presentPipelinesBuild() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { return }
         _ = try PresentEncoder(context: RenderContext.shared())

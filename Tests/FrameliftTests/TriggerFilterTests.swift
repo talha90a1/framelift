@@ -7,16 +7,13 @@ import Testing
 
 private func ms(_ v: Int) -> Double { Double(v) / 1000 }
 
-/// The jitter scenario, driven through a model of Chiaki's history window: each value
-/// change is one event, a packet repeats the newest 8, and a burst of packets is lost right after
-/// L2 is released while R2 keeps jittering. True if the console ends up seeing L2 released.
 private func consoleSeesL2Release(_ source: (UInt8, UInt8, Double) -> TriggerFilter.Values) -> Bool {
-    var window: [(trigger: Int, value: UInt8)] = [] // newest 8 events, as in every packet
+    var window: [(trigger: Int, value: UInt8)] = []
     var consoleL2: UInt8 = 0
     var prevL2: UInt8 = 0, prevR2: UInt8 = 0
-    for tick in 0..<150 { // 4 ms controller cadence, 600 ms
+    for tick in 0..<150 {
         let now = ms(tick * 4)
-        let l2: UInt8 = tick < 50 ? 200 : 0               // L2 released at 200 ms
+        let l2: UInt8 = tick < 50 ? 200 : 0
         let r2 = UInt8(180 + (tick % 3) - 1)              // R2 held, jittering 179..181
         let out = source(l2, r2, now)
         var pushed = false
@@ -28,9 +25,7 @@ private func consoleSeesL2Release(_ source: (UInt8, UInt8, Double) -> TriggerFil
         if out.l2 != prevL2 { push(0, out.l2) }
         if out.r2 != prevR2 { push(1, out.r2) }
         prevL2 = out.l2; prevR2 = out.r2
-        let lost = tick >= 50 && tick < 60                // 40 ms of lost packets
-        // A packet goes out for each new event; with nothing new, the last packet is resent
-        // (Chiaki tail resend at 20/50/100/200 ms).
+        let lost = tick >= 50 && tick < 60
         let tailResend = !pushed && [55, 62, 75, 100].contains(tick)
         if (pushed || tailResend) && !lost {
             for e in window where e.trigger == 0 { consoleL2 = e.value }
@@ -66,7 +61,7 @@ private func consoleSeesL2Release(_ source: (UInt8, UInt8, Double) -> TriggerFil
     @Test func otherTriggerHeldAfterRelease() {
         var f = TriggerFilter()
         _ = f.apply(l2: 200, r2: 120, now: 0)
-        _ = f.apply(l2: 0, r2: 120, now: ms(4)) // L2 released
+        _ = f.apply(l2: 0, r2: 120, now: ms(4))
         let held = f.apply(l2: 0, r2: 160, now: ms(50))
         #expect(held.r2 == 120, "other trigger's in-between values held after a release")
         let full = f.apply(l2: 0, r2: 255, now: ms(60))

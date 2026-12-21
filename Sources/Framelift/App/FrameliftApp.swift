@@ -6,7 +6,6 @@ import SwiftUI
 final class FrameliftAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         signal(SIGPIPE, SIG_IGN)
-        // Also needed when the bare SwiftPM binary is run outside an .app bundle.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
         MainActor.assumeIsolated { AppModel.shared.appDidLaunch() }
@@ -65,7 +64,7 @@ struct FrameliftApp: App {
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                 Button("Latency Probe (Press Options)") {
                     model.coordinator.streamWindowToggledLatencyProbe()
-                    model.settings.showOverlay = true  // the probe reports in the overlay
+                    model.settings.showOverlay = true
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(!model.coordinator.isActive || !model.coordinator.debugLogs)

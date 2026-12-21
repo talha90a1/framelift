@@ -1,7 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// libFuzzer target for the reused Veyra core (no chiaki): inspectAnnexB, VideoIngress,
-// AudioIngress, SessionInbox token/lifecycle ordering, and the log redactor.
-// Built by Tests/core_fuzz.sh with Homebrew LLVM (-fsanitize=fuzzer,address,undefined).
 #include "LogRedaction.h"
 #include "framelift/remoteplay/SessionInbox.h"
 #include "framelift/remoteplay/VideoIngress.h"
@@ -38,8 +35,6 @@ struct Reader {
     }
 };
 
-// Builds an Annex-B buffer whose NAL types come from the input, so the deeper
-// config/IDR/P-frame paths are reachable. Mode 0: raw bytes (malformed input).
 std::vector<uint8_t> makeAnnexB(Reader& r, Codec codec) {
     std::vector<uint8_t> out;
     const auto mode = r.u8() % 4;
@@ -59,16 +54,15 @@ std::vector<uint8_t> makeAnnexB(Reader& r, Codec codec) {
         } else {
             static constexpr uint8_t types[] = {32, 33, 34, 19, 20, 1, 21, 39, 63};
             out.push_back(uint8_t(types[pick % 9] << 1));
-            out.push_back(pick & 0x80 ? 0 : 1); // temporal id 0 is invalid
+            out.push_back(pick & 0x80 ? 0 : 1);
         }
         auto body = r.bytes(r.u8() % 24);
         out.insert(out.end(), body.begin(), body.end());
-        if (mode == 3 && !out.empty()) out.back() = 0; // trailing zero / truncated start code
+        if (mode == 3 && !out.empty()) out.back() = 0;
     }
     return out;
 }
 
-// Independent oracle for chiaki_log_hexdump rows: "%6zx" offset, 1..16 byte pairs, optional ASCII.
 bool looksLikeHexRow(const std::string& line) {
     std::vector<std::string> parts;
     std::string cur;
@@ -99,7 +93,7 @@ void checkPopped(const QueuedVideo& unit, Codec codec) {
         CHECK(inspectAnnexB(unit.configBefore->payload.bytes(), codec).hasConfig);
     }
 }
-} // namespace
+}
 
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
     Reader r{data, size};
@@ -121,9 +115,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
 
     while (!r.empty()) {
         const auto op = r.u8() % 12;
-        now += r.u8() * 1000; // up to 25 ms per step; the 100 ms age limit is reachable
+        now += r.u8() * 1000;
         switch (op) {
-        case 0: { // pure parser
+        case 0: {
             auto buf = makeAnnexB(r, codec);
             const auto nal = inspectAnnexB(buf, codec);
             if (!nal.valid) CHECK(!nal.hasPicture && !nal.hasConfig && !nal.idr);
@@ -131,7 +125,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         }
         case 1:
         case 2:
-        case 3: { // VideoIngress push
+        case 3: {
             VideoSample s;
             s.generation = (r.u8() % 16) ? generation : generation + 1;
             s.codec = codec;
@@ -155,14 +149,14 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             (void)ingress.takeIdrRequest(now);
             if (r.u8() & 1) ingress.requireKeyframe();
             break;
-        case 6: { // generation change / close
+        case 6: {
             const auto what = r.u8() % 3;
             if (what == 0) ingress.close();
             else if (what == 1) ingress.begin(++generation);
             else audio.begin(generation);
             break;
         }
-        case 7: { // audio
+        case 7: {
             PcmBlock b;
             b.generation = (r.u8() % 16) ? generation : generation + 1;
             b.channels = r.u8() % 3;
@@ -176,7 +170,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             while (auto out = audio.tryPop()) CHECK(out->valid());
             break;
         }
-        case 8: { // inbox token traffic (current or stale generation)
+        case 8: {
             auto& t = (r.u8() & 3) == 0 && stale ? stale : token;
             if (!t) break;
             VideoSample s;
@@ -187,7 +181,6 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             s.height = 1080;
             s.arrival100ns = monotonic100ns();
             s.payload = PaddedBytes::copy(makeAnnexB(r, codec));
-            // The Chiaki callback's answer: false only for a payload that is not Annex-B.
             const bool wellFormed = !s.payload.bytes().empty() && inspectAnnexB(s.payload.bytes(), codec).valid;
             const auto delivery = deliverChiakiVideo(*t, std::move(s));
             CHECK(chiakiVideoCallbackResult(delivery) == wellFormed);
@@ -199,7 +192,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             else if (ev == 3) t->wake();
             break;
         }
-        case 9: // inbox consumer
+        case 9:
             while (auto unit = inbox.tryVideo(monotonic100ns())) checkPopped(*unit, codec);
             (void)inbox.tryAudio();
             (void)inbox.takeIdrRequest(monotonic100ns());
@@ -207,13 +200,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             (void)inbox.status();
             (void)inbox.snapshot();
             break;
-        case 10: // inbox lifecycle in the documented order; keep the old token as stale
+        case 10:
             inbox.invalidate();
             inbox.finishStop();
             stale = token;
             token = inbox.begin(monotonic100ns());
             break;
-        case 11: { // log redaction
+        case 11: {
             auto raw = r.bytes(r.u8());
             std::string line(raw.begin(), raw.end());
             std::string out;
@@ -225,11 +218,8 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     CHECK(hexRun < 16);
                     CHECK(c >= 0x20 && c < 0x7f);
                 }
-                // No surviving line may be a hexdump row: offset + byte pairs (+ ASCII column).
                 CHECK(!looksLikeHexRow(out));
             }
-            // Stateful redactor over '\n'-separated lines: stricter than the stateless one, and
-            // no indented line survives directly after a line ending in ':'.
             framelift::LogRedactor redactor;
             bool afterIntro = false;
             std::size_t start = 0;
@@ -243,7 +233,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
                     CHECK(framelift::redactLogLine(part, b) && a == b);
                     CHECK(!(afterIntro && !part.empty() && (part[0] == ' ' || part[0] == '\t')));
                 }
-                afterIntro = false; // only the line right after the intro is checked here
+                afterIntro = false;
                 std::string_view tail(part);
                 while (!tail.empty() && (tail.back() == ' ' || tail.back() == '\t' || tail.back() == '\r')) tail.remove_suffix(1);
                 if (tail.ends_with(':')) afterIntro = true;

@@ -15,16 +15,13 @@ final class InputManager: ObservableObject, @unchecked Sendable {
 
     static let tickHz: Double = 200
     static let hapticsHoldSeconds: Double = 0.06
-    /// Exact mode: console rumble is held back while PCM haptics arrived this recently.
     static let pcmActiveSeconds: Double = 0.25
-    /// GameController may rewrite the pad's state when the app becomes active; re-apply after it.
     static let activationReapplySeconds: Double = 0.3
 
     private let sinkLock = NSLock()
     private var _sink: ControllerSink?
     private let queue = DispatchQueue(label: "framelift.input", qos: .userInteractive)
 
-    // Everything below is owned by `queue`.
     private var running = false
     private var observers: [NSObjectProtocol] = []
     private var timer: DispatchSourceTimer?
@@ -33,11 +30,8 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     private var watchedControllers: [GCController] = []
     private var controllerConfirmed = false
     private var haptics: ControllerHaptics?
-    /// Exact-mode raw HID output for the attached DualSense; nil in Compatible mode or after fallback.
     private var dualSense: DualSenseOutput?
-    /// Exact mode: a trigger write failed, so triggers use GameController (haptics stay on HID).
     private var hidTriggersFailed = false
-    /// The setting the current controller was attached with; a change re-attaches it.
     private var attachedFeedbackMode = DualSenseFeedbackMode.automatic
     private let summaryLock = NSLock()
     private var _feedbackSummary = "none"
@@ -47,8 +41,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     private struct TouchSlot { var down = false; var id: Int8 = -1 }
     private var touchSlots = [TouchSlot(), TouchSlot()]
     private var nextTouchID: Int8 = 0
-    /// L2/R2 jitter filter (TriggerFilter.swift), so a trigger release is not pushed out of chiaki's
-    /// 8-event feedback history. Reset whenever the controller changes or input stops.
     private var triggerFilter = TriggerFilter()
     private var gyroAim = GyroAim()
     private var buttonMapping = ControllerMapping()
@@ -57,16 +49,12 @@ final class InputManager: ObservableObject, @unchecked Sendable {
     private var triggerIntensity: ControllerEffectIntensity = .strong
     private var rumble: (l: Float, r: Float) = (0, 0)
     private var hapticLevel: (l: Float, r: Float) = (0, 0)
-    /// Last trigger effect from the console. GameController ignores trigger modes while the app is
-    /// inactive, so it is re-applied whenever the app becomes active again.
     private var lastTriggers: (typeLeft: UInt8, left: [UInt8], typeRight: UInt8, right: [UInt8])?
     private var lastHapticsHostTime: UInt64 = 0
 
     init() {}
 
     deinit { timer?.cancel() }
-
-    // MARK: Lifecycle
 
     func start() {
         GCController.shouldMonitorBackgroundEvents = true
@@ -120,12 +108,10 @@ final class InputManager: ObservableObject, @unchecked Sendable {
             publishController(nil)
             lastTriggers = nil
             triggerFilter.reset()
-            send(ControllerSnapshot(), force: true)  // leave the PS5 with a neutral pad
+            send(ControllerSnapshot(), force: true)
             lastSent = nil
         }
     }
-
-    // MARK: Controller selection
 
     private func kind(of controller: GCController) -> ControllerIdentity.Kind {
         guard let gamepad = controller.extendedGamepad else { return .other }
@@ -238,8 +224,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         controllerTransport = nil
         c.playerIndex = .index1
         if let pad = c.extendedGamepad {
-            // PS / Create / Share must reach the PS5 instead of triggering macOS gestures
-            // (Launchpad / screenshot / game overlay).
             for button in [pad.buttonHome, pad.buttonOptions, pad.buttonMenu] {
                 button?.preferredSystemGestureState = .disabled
             }
@@ -262,7 +246,7 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         } else {
             useCompatibleFeedback(reason: isDualSense ? "setting" : nil)
         }
-        applyLastTriggers(force: true)  // controller reconnected mid-session
+        applyLastTriggers(force: true)
         publishController(ControllerIdentity(name: c.vendorName ?? c.productCategory, kind: kind))
     }
 
@@ -284,8 +268,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         touchSlots = [TouchSlot(), TouchSlot()]
         triggerFilter.reset()
     }
-
-    // MARK: Snapshot building
 
     private static func axis(_ v: Float) -> Int16 {
         let c = min(max(v, -1), 1)
@@ -321,12 +303,10 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         set(.share, pad.buttonOptions?.isPressed)
         set(.ps, pad.buttonHome?.isPressed)
 
-        // GameController's +y is up; the PS5's is down.
         s.leftX = Self.axis(pad.leftThumbstick.xAxis.value)
         s.leftY = Self.axis(-pad.leftThumbstick.yAxis.value)
         s.rightX = Self.axis(pad.rightThumbstick.xAxis.value)
         s.rightY = Self.axis(-pad.rightThumbstick.yAxis.value)
-        // Jitter must not push a trigger release out of chiaki's history window (TriggerFilter.swift).
         let triggers = triggerFilter.apply(
             l2: Self.trigger(pad.leftTrigger.value),
             r2: Self.trigger(pad.rightTrigger.value),
@@ -347,14 +327,12 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         s.buttons = b
         if let (primary, secondary) = touchpads {
             let touches = [touch(slot: 0, primary), touch(slot: 1, secondary)]
-            // Click only (default): some games act on a touch alone (chiaki-ng #894).
             s.touches = TouchpadMode.stored() == .clickOnly ? [ControllerSnapshot.Touch(), ControllerSnapshot.Touch()] : touches
         }
     }
 
     private func touch(slot: Int, _ surface: GCControllerDirectionPad) -> ControllerSnapshot.Touch {
         let x = surface.xAxis.value, y = surface.yAxis.value
-        // GameController resets a lifted finger to exactly (0, 0); a real finger is almost never there.
         let down = !(x == 0 && y == 0)
         if down && !touchSlots[slot].down {
             touchSlots[slot].id = nextTouchID
@@ -367,11 +345,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         return ControllerSnapshot.Touch(id: touchSlots[slot].id, x: UInt16(px.rounded()), y: UInt16(py.rounded()))
     }
 
-    /// GameController → SDL sensor convention (X right, Y up, Z towards the player; gyro rad/s
-    /// right-handed about those axes; accel in g, +1 on Y when the pad lies flat).
-    /// GCMotion reports acceleration in the CoreMotion sense (gravity points *down*, i.e. a pad at rest
-    /// reads ≈ (0, -1, 0)), whereas SDL/the PS5 expect the accelerometer reaction (≈ (0, +1, 0)), hence
-    /// the negation.
     static func sdlMotion(_ m: GCMotion) -> (gyro: SIMD3<Float>, accel: SIMD3<Float>) {
         let a: GCAcceleration
         if m.hasGravityAndUserAcceleration {
@@ -397,12 +370,9 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         s.motionTimestampUs = UInt64(HostClock.seconds(HostClock.now()) * 1_000_000)
     }
 
-    // MARK: Sending
-
     private func sendIfChanged() {
         guard running else { return }
         var s = currentSnapshot()
-        // Motion is refreshed on ticks; reuse the last values so a button change carries valid motion.
         if let last = lastSent {
             s.motionValid = last.motionValid
             s.gyro = last.gyro
@@ -431,12 +401,9 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         defer { timing.body(milliseconds: (ProcessInfo.processInfo.systemUptime - began) * 1000) }
         var s = currentSnapshot()
         addMotion(into: &s)
-        // Keepalive: always send on the tick, even when nothing changed.
         send(s, force: true)
         updateHaptics()
     }
-
-    // MARK: Feedback
 
     func apply(_ feedback: ControllerFeedbackEvent) {
         queue.async { [self] in
@@ -460,7 +427,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
                     updateHaptics()
                     return
                 }
-                // Stereo S16 @ 3 kHz: RMS per channel → intensity (×2 so typical content reaches ~1).
                 let frames = samples.count / 2
                 guard frames > 0 else { return }
                 var sumL = 0.0, sumR = 0.0
@@ -492,9 +458,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// A stream ended (the manager itself keeps running): forget the console's feedback and leave
-    /// the pad neutral, so the last effect neither stays on the triggers nor comes back on the next
-    /// app activation. Returns the HID write stats for the stream trace (nil without HID). Main thread.
     @discardableResult
     func resetFeedback() -> String? {
         queue.sync { [self] in
@@ -513,7 +476,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Handler queue only. `force` re-sends an unchanged HID effect (activation, reconnect).
     private func applyLastTriggers(force: Bool = false) {
         guard let t = lastTriggers, let ds = controller?.extendedGamepad as? GCDualSenseGamepad else { return }
         if force { dualSense?.setIntensity(haptic: hapticIntensity, trigger: triggerIntensity) }
@@ -541,7 +503,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         }
         if hapticIntensity == .off { dualSense.setRumble(left: 0, right: 0); return }
         if dualSense.consumesPCM {
-            // PCM goes to the pad as-is; report rumble would take the actuators out of audio mode.
             let streaming = HostClock.seconds(HostClock.now() &- lastHapticsHostTime) < Self.pcmActiveSeconds
             dualSense.setRumble(left: streaming ? 0 : rumble.l, right: streaming ? 0 : rumble.r)
         } else {
@@ -549,9 +510,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         }
     }
 
-    // MARK: DualSense Exact / Compatible
-
-    /// How feedback reaches the controller, for the session trace. Any thread.
     var feedbackSummary: String {
         summaryLock.lock(); defer { summaryLock.unlock() }
         return _feedbackSummary
@@ -578,7 +536,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
         attach(c)
     }
 
-    /// Handler queue only. Falls back to Compatible when the HID device can't be opened.
     private func openDualSense() {
         guard
             let output = DualSenseOutput.open(mode: attachedFeedbackMode, onTransport: { self.controllerTransport = $0 }, log: { Diagnostics.shared.event($0) })
@@ -610,14 +567,13 @@ final class InputManager: ObservableObject, @unchecked Sendable {
             Diagnostics.shared.event("dualsense feedback: \(output.summary)")
         }
         output.setIntensity(haptic: hapticIntensity, trigger: triggerIntensity)
-        output.clearTriggers()  // whatever GameController or an earlier app left on the pad
+        output.clearTriggers()
         dualSense = output
         haptics = nil
         setSummary(output.summary)
         Diagnostics.shared.event("dualsense feedback: \(output.summary)")
     }
 
-    /// Handler queue only. GameController triggers + CoreHaptics; `reason` is nil for other pads.
     private func useCompatibleFeedback(reason: String?) {
         guard let c = controller else { return }
         if let ds = c.extendedGamepad as? GCDualSenseGamepad {
@@ -632,7 +588,6 @@ final class InputManager: ObservableObject, @unchecked Sendable {
 
 }
 
-/// Whether finger positions on the DualSense touchpad are sent to the PS5 (the click always is).
 enum TouchpadMode: String, CaseIterable, Identifiable {
     case clickOnly, touchAndClick
     var id: String { rawValue }

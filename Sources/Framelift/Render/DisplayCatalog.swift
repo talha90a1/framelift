@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Screens the stream can be shown on (built-in panel, TV over HDMI, ...).
 import AppKit
 import CoreGraphics
 
 struct DisplayInfo: Identifiable, Hashable {
-    /// CGDirectDisplayID
     var id: UInt32
     var name: String
     var refreshHz: Double
@@ -16,7 +14,6 @@ enum DisplayCatalog {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
-    /// Nominal refresh: the current display mode's rate, else NSScreen.maximumFramesPerSecond, else 60.
     static func refreshHz(of screen: NSScreen) -> Double {
         if let id = displayID(of: screen), let mode = CGDisplayCopyDisplayMode(id) {
             let r = mode.refreshRate
@@ -42,7 +39,6 @@ enum DisplayCatalog {
 }
 
 extension DisplayInfo {
-    /// "LG TV — 60 Hz"
     var label: String {
         refreshHz > 0 ? "\(name) — \(Self.hzText(refreshHz)) Hz" : name
     }
